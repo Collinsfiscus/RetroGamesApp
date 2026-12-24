@@ -31,6 +31,22 @@
 }
 *{box-sizing:border-box}
 html,body{height:100%}
+
+/* iOS: holding a tile to flag it was raising the text-selection callout
+   (Select / Select All / Copy) and leaving the tile highlighted. The plain
+   user-select property is not enough on Safari - it wants the prefixed one -
+   and the callout is a separate switch again. The grey tap flash goes too: it
+   reads as a glitch when you are tapping squares and cards, not links.
+   Both properties inherit, so one rule at the root covers the whole app. */
+html{
+  -webkit-touch-callout:none;
+  -webkit-user-select:none;
+  -moz-user-select:none;
+  user-select:none;
+  -webkit-tap-highlight-color:transparent;
+}
+/* the custom-board number fields are still real inputs */
+input,textarea{-webkit-user-select:text;user-select:text}
 body{
   margin:0;font-family:var(--font);color:var(--txt);
   background:
