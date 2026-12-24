@@ -279,9 +279,32 @@ select,input[type=number]{
 .cell:active{transform:translateY(2px);box-shadow:none}
 .cell.open{background:rgba(255,255,255,.14);box-shadow:inset 0 2px 6px rgba(0,0,0,.18);cursor:default;color:#fff}
 .cell.open:hover{background:rgba(255,255,255,.17)}
-.cell.mine{background:linear-gradient(165deg,#ff8585,#e23c3c)}
 .cell.flag{background:linear-gradient(165deg,#ffd97a,#ffb12e)}
-.cell.wrong{background:rgba(255,107,107,.5)}
+
+/* The board after the game, so you can see what you were up against.
+   The one that got you is loudest; mines you had flagged read as a win;
+   mines you never spotted sit quieter; a flag on a safe square gets called out;
+   safe squares you never opened stay dim, so what you did reads apart from
+   what was there. */
+.cell.mine{background:linear-gradient(165deg,#ff8585,#e23c3c)}
+.cell.mine.boom{background:linear-gradient(165deg,#fff1a8,#ff3b3b);
+  box-shadow:0 0 0 3px #fff,0 0 18px 5px rgba(255,80,80,.85);position:relative;z-index:2}
+.cell.mine.found{background:linear-gradient(165deg,#8ce99a,#2fb463)}
+.cell.mine.found.auto{opacity:.72}
+.cell.mine.missed{background:linear-gradient(165deg,#ff9f9f,#c23232)}
+.cell.flag-wrong{background:linear-gradient(165deg,#c9b7ff,#7a5cc4);font-weight:900}
+.cell.open.late{background:rgba(255,255,255,.06);opacity:.6}
+.ms-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;margin:14px auto 0;
+  max-width:760px;font-size:11.5px;color:var(--dim);text-align:center}
+.ms-legend .lg{display:inline-block;width:13px;height:13px;border-radius:4px;margin-right:5px;
+  vertical-align:-2px;box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
+.ms-legend .lg.boom{background:linear-gradient(165deg,#fff1a8,#ff3b3b);box-shadow:0 0 0 2px #fff}
+.ms-legend .lg.found{background:linear-gradient(165deg,#8ce99a,#2fb463)}
+.ms-legend .lg.missed{background:linear-gradient(165deg,#ff9f9f,#c23232)}
+.ms-legend .lg.wrongf{background:linear-gradient(165deg,#c9b7ff,#7a5cc4)}
+.ms-legend .lg.late{background:rgba(255,255,255,.14)}
+.cell.n1{color:#4dd2ff}.cell.n2{color:#9be564}.cell.n3{color:#ff9db1}.cell.n4{color:#c7a6ff}
+.cell.n5{color:#ffc93c}.cell.n6{color:#6ff3e4}.cell.n7{color:#fff}.cell.n8{color:#cfd8e8}
 .n1{color:#4dd2ff}.n2{color:#9be564}.n3{color:#ff9db1}.n4{color:#c7a6ff}
 .n5{color:#ffc93c}.n6{color:#6ff3e4}.n7{color:#fff}.n8{color:#cfd8e8}
 

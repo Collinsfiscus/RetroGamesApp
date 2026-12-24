@@ -47,7 +47,13 @@ the app says which is which, in words, right under the toolbar:
 - **Zen** — three lives instead of one; a mine just gets flagged for you. Half XP.
 
 The first click is always safe, chording works (double-click a number), and long-press flags on
-touch. **On a phone the wide boards stand up tall** rather than running off the side: Expert
+touch.
+
+**When the game ends the whole board opens up**, so you can see what you were actually dealing
+with. The mine that went off is ringed, mines you had flagged go green, mines you never spotted
+stay red, a flag on a safe square is called out, and squares you never opened sit dim so what you
+did reads apart from what was there. A legend names only the colours actually on that board, and
+the end panel tells you how many mines you really flagged and how many flags were wrong. **On a phone the wide boards stand up tall** rather than running off the side: Expert
 deals as 16×30 instead of 30×16, and cells shrink to fit the screen you are on. Square boards
 are never rotated, so the daily board is identical on every device.
 

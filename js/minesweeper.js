@@ -190,16 +190,28 @@
     }
   }
 
+  // what your flags were actually worth, for the end-of-game panel
+  function flagReport() {
+    var right = 0, wrong = 0;
+    B.cells.forEach(function (c) {
+      if (c.flag && c.mine && !c.auto) right++;
+      if (c.flag && !c.mine) wrong++;
+    });
+    var rows = [['Mines flagged', right + ' / ' + B.mines]];
+    if (wrong) rows.push(['Flags on safe squares', String(wrong)]);
+    return rows;
+  }
+
   function lose(bx, by) {
     B.over = true; stopTimer(); CG.sfx.bad();
-    B.cells.forEach(function (c) { if (c.mine) c.open = true; });
     if (bx != null) cell(B, bx, by).boom = true;
     render();
     CG.recordResult({ id: 'minesweeper', won: false, seconds: B.elapsed, xp: 8, reason: 'Minesweeper attempt' });
     CG.modal({
       e: '💥', title: 'Boom.',
       text: 'That one was a mine. ' + (B.mode === 'classic' ? 'Zen mode gives you three lives if you want a softer ride.' : ''),
-      rows: [['Revealed', B.opened + ' / ' + (B.w * B.h - B.mines)], ['Time', CG.fmtTime(B.elapsed)]],
+      rows: flagReport().concat([['Revealed', B.opened + ' / ' + (B.w * B.h - B.mines)],
+                                 ['Time', CG.fmtTime(B.elapsed)]]),
       actions: [
         { label: 'Again', cls: 'primary', fn: function () { start(B.level, B.mode, null); } },
         { label: 'Back to games', fn: function () { location.hash = '#/hub'; } }
@@ -209,13 +221,12 @@
 
   function timeUp() {
     B.over = true; stopTimer(); CG.sfx.bad();
-    B.cells.forEach(function (c) { if (c.mine) c.open = true; });
     render();
     CG.recordResult({ id: 'minesweeper', won: false, seconds: B.elapsed, xp: 10, reason: 'Blitz attempt' });
     CG.modal({
       e: '\u23F0', title: 'Out of time',
       text: 'Blitz gave you ' + CG.fmtTime(B.limit) + ' on this board. Classic has no clock if you would rather think it through.',
-      rows: [['Revealed', B.opened + ' / ' + (B.w * B.h - B.mines)]],
+      rows: flagReport().concat([['Revealed', B.opened + ' / ' + (B.w * B.h - B.mines)]]),
       actions: [
         { label: 'Try again', cls: 'primary', fn: function () { start(B.level, 'blitz', null); } },
         { label: 'Switch to Classic', fn: function () { setMode('classic'); } }
@@ -227,7 +238,7 @@
     if (B.over) return false;
     if (B.opened < B.w * B.h - B.mines) return false;
     B.over = true; B.won = true; stopTimer(); CG.sfx.win();
-    B.cells.forEach(function (c) { if (c.mine && !c.flag) { c.flag = true; } });
+    B.cells.forEach(function (c) { if (c.mine && !c.flag) { c.flag = true; c.auto = true; } });
     render();
 
     var L = LEVELS[B.level], secs = B.elapsed, M = MODES[B.mode];
@@ -294,6 +305,52 @@
     return Math.max(15, Math.min(42, s));
   }
 
+  /* What a cell looks like. While you are playing you see only what you have
+     uncovered; once the game ends the whole board opens up, so you can see what
+     you were actually dealing with and where it went wrong. */
+  function cellView(c, revealed) {
+    var cls = 'cell', txt = '';
+    if (!revealed) {
+      if (c.flag && !c.open) return { cls: 'cell flag', txt: '🚩' };
+      if (!c.open) return { cls: 'cell', txt: '' };
+      cls += ' open';
+      if (c.n) { cls += ' n' + c.n; txt = c.n; }
+      return { cls: cls, txt: txt };
+    }
+    if (c.mine) {
+      if (c.boom) return { cls: 'cell open mine boom', txt: '💥' };            // the one that got you
+      if (c.flag) return { cls: 'cell open mine found' + (c.auto ? ' auto' : ''),
+                           txt: '🚩' };                                        // you had this one
+      return { cls: 'cell open mine missed', txt: '💣' };                      // never spotted
+    }
+    if (c.flag) return { cls: 'cell open flag-wrong', txt: '\u2715' };                 // flag on a safe square
+    cls += ' open' + (c.open ? '' : ' late');                                           // safe, but you never opened it
+    if (c.n) { cls += ' n' + c.n; txt = c.n; }
+    return { cls: cls, txt: txt };
+  }
+
+  // Only explain the colours actually on this board: a won board has no mine
+  // that went off and no missed mines, and saying otherwise is just noise.
+  function legendHtml() {
+    var has = { boom: 0, found: 0, missed: 0, wrongf: 0, late: 0 };
+    B.cells.forEach(function (c) {
+      if (c.mine && c.boom) has.boom = 1;
+      else if (c.mine && c.flag) has.found = 1;
+      else if (c.mine) has.missed = 1;
+      if (!c.mine && c.flag) has.wrongf = 1;
+      if (!c.mine && !c.open && !c.flag) has.late = 1;
+    });
+    var bits = [];
+    if (has.boom) bits.push(['boom', 'the mine that went off']);
+    if (has.found) bits.push(['found', 'mines flagged']);
+    if (has.missed) bits.push(['missed', 'mines you missed']);
+    if (has.wrongf) bits.push(['wrongf', 'flags on safe squares']);
+    if (has.late) bits.push(['late', 'safe squares you never opened']);
+    return bits.map(function (b) {
+      return '<span><span class="lg ' + b[0] + '"></span>' + b[1] + '</span>';
+    }).join('');
+  }
+
   function render() {
     if (!root || !B) return;
     var wrap = root.querySelector('#ms-grid');
@@ -304,17 +361,16 @@
     for (var y = 0; y < B.h; y++) {
       for (var x = 0; x < B.w; x++) {
         var c = B.placed ? cell(B, x, y) : { open: false, flag: false, n: 0 };
-        var cls = 'cell', txt = '';
-        if (c.flag && !c.open) { cls += ' flag'; txt = '🚩'; }
-        else if (c.open) {
-          cls += ' open';
-          if (c.mine) { cls += c.boom ? ' mine' : ' wrong'; txt = '💣'; }
-          else if (c.n) { cls += ' n' + c.n; txt = c.n; }
-        }
-        html += '<button class="' + cls + '" data-x="' + x + '" data-y="' + y + '">' + txt + '</button>';
+        var v = cellView(c, B.over && B.placed);
+        html += '<button class="' + v.cls + '" data-x="' + x + '" data-y="' + y + '">' + v.txt + '</button>';
       }
     }
     wrap.innerHTML = html;
+    var lg = root.querySelector('#ms-legend');
+    if (lg) {
+      lg.hidden = !(B.over && B.placed);
+      if (!lg.hidden) lg.innerHTML = legendHtml();
+    }
     paintStats();
   }
 
@@ -398,6 +454,7 @@
         '</div>' +
         '<p class="mode-note" id="ms-note"></p>' +
         '<div class="ms-wrap"><div class="ms-grid" id="ms-grid"></div></div>' +
+        '<p class="ms-legend" id="ms-legend" hidden></p>' +
         '<p class="empty-note" style="margin-top:18px;text-align:center">Left-click reveals · right-click (or long-press) flags · double-click a number to clear around it.</p>';
 
       var selLvl = view.querySelector('#ms-level');
