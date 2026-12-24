@@ -1,0 +1,535 @@
+/* ============================================================
+   FreeCell — the headline solitaire.
+   Every card face up from the start: no luck, just thinking.
+   Modes: Classic (4 cells) · Tight (3 cells) · Relaxed (5 cells)
+   Supermoves, safe auto-play, undo, hints, numbered deals.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  var SUITS = ['\u2660', '\u2665', '\u2666', '\u2663'];
+  var RANKS = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+
+  var MODES = {
+    classic: { label: 'Classic', cells: 4, xp: 95,  desc: '4 free cells — the standard game. Almost every deal is winnable.' },
+    tight:   { label: 'Tight',   cells: 3, xp: 150, desc: '3 free cells. Much harder, much more XP.' },
+    relaxed: { label: 'Relaxed', cells: 5, xp: 60,  desc: '5 free cells. A gentle warm-up.' }
+  };
+
+  var F = null, sel = null, tick = null, root = null;
+
+  /* ---------------- model ---------------- */
+  function isRed(c) { return c.s === 1 || c.s === 2; }
+  function top(a) { return a.length ? a[a.length - 1] : null; }
+
+  function newGame(modeKey, dealNo) {
+    var mode = MODES[modeKey] || MODES.classic;
+    if (!dealNo) dealNo = 1 + Math.floor(Math.random() * 1000000);
+    var deck = [];
+    for (var s = 0; s < 4; s++) for (var r = 1; r <= 13; r++) deck.push({ r: r, s: s, up: true });
+    CG.shuffle(deck, CG.rngFor('fc-' + dealNo));
+
+    var f = {
+      mode: modeKey, cellCount: mode.cells, deal: dealNo, daily: null,
+      cells: [], found: [[], [], [], []], tab: [[], [], [], [], [], [], [], []],
+      moves: 0, started: 0, elapsed: 0, over: false, won: false,
+      undos: [], undoCount: 0, hintsLeft: 3, hintUsed: 0
+    };
+    for (var i = 0; i < mode.cells; i++) f.cells.push(null);
+    for (var k = 0; k < 52; k++) f.tab[k % 8].push(deck[k]);
+    return f;
+  }
+
+  function snapshot() {
+    F.undos.push(JSON.stringify({ cells: F.cells, found: F.found, tab: F.tab, moves: F.moves }));
+    if (F.undos.length > 500) F.undos.shift();
+  }
+  function undo() {
+    if (!F || !F.undos.length || F.over) return;
+    var s = JSON.parse(F.undos.pop());
+    F.cells = s.cells; F.found = s.found; F.tab = s.tab; F.moves = s.moves;
+    F.undoCount++; sel = null; CG.sfx.flip(); render();
+  }
+
+  /* ---------------- rules ---------------- */
+  function pileRef(key) {
+    if (key[0] === 'c') return null;                 // cells are single slots, handled apart
+    if (key[0] === 'f') return F.found[+key.slice(1)];
+    if (key[0] === 't') return F.tab[+key.slice(1)];
+    return null;
+  }
+  function cardAt(key, idx) {
+    if (key[0] === 'c') return F.cells[+key.slice(1)];
+    var p = pileRef(key);
+    return p ? p[idx] : null;
+  }
+  function canPlace(card, destKey) {
+    if (!card) return false;
+    if (destKey[0] === 'c') return F.cells[+destKey.slice(1)] === null;
+    if (destKey[0] === 'f') {
+      var t = top(F.found[+destKey.slice(1)]);
+      if (!t) return card.r === 1 && card.s === +destKey.slice(1);
+      return t.s === card.s && t.r === card.r - 1;
+    }
+    if (destKey[0] === 't') {
+      var tt = top(F.tab[+destKey.slice(1)]);
+      if (!tt) return true;                          // any card into an empty column
+      return isRed(tt) !== isRed(card) && tt.r === card.r + 1;
+    }
+    return false;
+  }
+  function runOk(colIdx, idx) {
+    var col = F.tab[colIdx];
+    if (!col[idx]) return false;
+    for (var i = idx; i < col.length - 1; i++) {
+      var a = col[i], b = col[i + 1];
+      if (isRed(a) === isRed(b) || a.r !== b.r + 1) return false;
+    }
+    return true;
+  }
+  function freeCells() { var n = 0; for (var i = 0; i < F.cells.length; i++) if (!F.cells[i]) n++; return n; }
+  function emptyCols(exceptIdx) {
+    var n = 0;
+    for (var i = 0; i < 8; i++) if (!F.tab[i].length && i !== exceptIdx) n++;
+    return n;
+  }
+  // how many cards can travel at once
+  function maxMove(destKey) {
+    var exc = (destKey && destKey[0] === 't' && !F.tab[+destKey.slice(1)].length) ? +destKey.slice(1) : -1;
+    return (freeCells() + 1) * Math.pow(2, emptyCols(exc));
+  }
+
+  function doMove(fromKey, idx, destKey) {
+    if (fromKey === destKey) return false;
+    var moving;
+    if (fromKey[0] === 'c') {
+      var cc = F.cells[+fromKey.slice(1)];
+      if (!cc) return false;
+      moving = [cc];
+    } else {
+      var p = pileRef(fromKey);
+      if (!p || !p.length) return false;
+      if (fromKey[0] === 'f') moving = [top(p)];
+      else {
+        if (!runOk(+fromKey.slice(1), idx)) return false;
+        moving = p.slice(idx);
+      }
+    }
+    if (destKey[0] !== 't' && moving.length > 1) return false;
+    if (destKey[0] === 't' && moving.length > maxMove(destKey)) {
+      CG.toast({ e: '\u270B', title: 'Not enough room', sub: 'You can move ' + maxMove(destKey) + ' card(s) at once — free a cell or a column.' });
+      return false;
+    }
+    if (!canPlace(moving[0], destKey)) return false;
+
+    snapshot();
+    // remove
+    if (fromKey[0] === 'c') F.cells[+fromKey.slice(1)] = null;
+    else {
+      var src = pileRef(fromKey);
+      if (fromKey[0] === 't') src.length = idx; else src.pop();
+    }
+    // place
+    if (destKey[0] === 'c') F.cells[+destKey.slice(1)] = moving[0];
+    else {
+      var dst = pileRef(destKey);
+      for (var i = 0; i < moving.length; i++) dst.push(moving[i]);
+    }
+    F.moves++;
+    if (!F.started) startTimer();
+    CG.sfx.place();
+    return true;
+  }
+
+  function sendHome(fromKey, idx) {
+    var card = (fromKey[0] === 'c') ? F.cells[+fromKey.slice(1)] : null;
+    if (fromKey[0] !== 'c') {
+      var p = pileRef(fromKey);
+      if (!p || !p.length || idx !== p.length - 1) return false;
+      card = top(p);
+    }
+    if (!card) return false;
+    for (var f = 0; f < 4; f++) if (canPlace(card, 'f' + f)) return doMove(fromKey, idx, 'f' + f);
+    return false;
+  }
+
+  // a card is safe to send home automatically when nothing still needs it
+  function safeHome(card) {
+    if (card.r <= 2) return true;
+    var minOpp = 99, i, t;
+    for (i = 0; i < 4; i++) {
+      if (isRed({ s: i }) === isRed(card)) continue;
+      t = top(F.found[i]);
+      minOpp = Math.min(minOpp, t ? t.r : 0);
+    }
+    return card.r <= minOpp + 1;
+  }
+  function autoPlaySafe() {
+    var did = true, any = false;
+    while (did) {
+      did = false;
+      for (var c = 0; c < F.cells.length; c++) {
+        if (F.cells[c] && safeHome(F.cells[c]) && sendHome('c' + c, 0)) { did = any = true; }
+      }
+      for (var t = 0; t < 8; t++) {
+        var col = F.tab[t];
+        if (col.length && safeHome(top(col)) && sendHome('t' + t, col.length - 1)) { did = any = true; }
+      }
+    }
+    return any;
+  }
+
+  function sortedBoard() {
+    for (var t = 0; t < 8; t++) if (F.tab[t].length && !runOk(t, 0)) return false;
+    return true;
+  }
+  function canAutoFinish() { return F && !F.over && sortedBoard(); }
+  function autoFinish() {
+    if (!canAutoFinish()) return;
+    var step = function () {
+      if (!F || F.over) return;
+      var did = false, i;
+      for (i = 0; i < F.cells.length && !did; i++) if (F.cells[i]) did = sendHome('c' + i, 0);
+      for (i = 0; i < 8 && !did; i++) if (F.tab[i].length) did = sendHome('t' + i, F.tab[i].length - 1);
+      render();
+      if (did && !checkWin()) setTimeout(step, 60);
+      else checkWin();
+    };
+    step();
+  }
+
+  function findHint() {
+    var i, f, c, col, idx;
+    // anything that can go home
+    for (i = 0; i < 8; i++) {
+      col = F.tab[i];
+      if (!col.length) continue;
+      for (f = 0; f < 4; f++) if (canPlace(top(col), 'f' + f)) return { from: 't' + i, idx: col.length - 1, to: 'f' + f };
+    }
+    for (i = 0; i < F.cells.length; i++) {
+      if (!F.cells[i]) continue;
+      for (f = 0; f < 4; f++) if (canPlace(F.cells[i], 'f' + f)) return { from: 'c' + i, idx: 0, to: 'f' + f };
+    }
+    // best tableau move: prefer the longest run onto a real card
+    var best = null;
+    for (i = 0; i < 8; i++) {
+      col = F.tab[i];
+      for (idx = 0; idx < col.length; idx++) {
+        if (!runOk(i, idx)) continue;
+        var len = col.length - idx;
+        for (var d = 0; d < 8; d++) {
+          if (d === i || !F.tab[d].length) continue;        // ignore empty columns here
+          if (!canPlace(col[idx], 't' + d)) continue;
+          if (len > maxMove('t' + d)) continue;
+          var score = len * 10 + (idx === 0 ? 5 : 0);
+          if (!best || score > best.score) best = { from: 't' + i, idx: idx, to: 't' + d, score: score };
+        }
+        break;
+      }
+    }
+    if (best) return best;
+    // cell -> tableau
+    for (i = 0; i < F.cells.length; i++) {
+      if (!F.cells[i]) continue;
+      for (var t2 = 0; t2 < 8; t2++) if (F.tab[t2].length && canPlace(F.cells[i], 't' + t2)) return { from: 'c' + i, idx: 0, to: 't' + t2 };
+    }
+    // park something in a free cell
+    if (freeCells()) {
+      for (i = 0; i < 8; i++) if (F.tab[i].length > 1) {
+        for (var ci = 0; ci < F.cells.length; ci++) if (!F.cells[ci]) return { from: 't' + i, idx: F.tab[i].length - 1, to: 'c' + ci };
+      }
+    }
+    return null;
+  }
+
+  function hint() {
+    if (!F || F.over) return;
+    if (F.hintsLeft <= 0) { CG.toast({ e: '\uD83D\uDE48', title: 'Out of hints', sub: 'Three per deal. Undo is still free.' }); return; }
+    var h = findHint();
+    if (!h) { CG.toast({ e: '\uD83E\uDD37', title: 'Nothing obvious left', sub: 'Undo a few moves, or try a fresh deal.' }); return; }
+    F.hintsLeft--; F.hintUsed++; render();
+    var a = root.querySelector('[data-pile="' + h.from + '"][data-idx="' + h.idx + '"]') || root.querySelector('[data-pile="' + h.from + '"]');
+    var b = root.querySelector('[data-pile="' + h.to + '"]');
+    [a, b].forEach(function (n) {
+      if (!n) return;
+      n.classList.add('hint');
+      setTimeout(function () { n.classList.remove('hint'); }, 1600);
+    });
+  }
+
+  function anyMoveLeft() { return !!findHint(); }
+
+  /* ---------------- win ---------------- */
+  function checkWin() {
+    if (!F || F.over) return false;
+    var done = F.found.reduce(function (n, f) { return n + f.length; }, 0);
+    if (done < 52) return false;
+    F.over = true; F.won = true; stopTimer(); CG.sfx.win();
+
+    var secs = F.elapsed, mode = MODES[F.mode], xp = mode.xp, bonus = [];
+    if (secs && secs < 180) { xp += 45; bonus.push('Under 3 min +45'); }
+    else if (secs && secs < 360) { xp += 20; bonus.push('Under 6 min +20'); }
+    if (F.undoCount === 0 && F.hintUsed === 0) { xp += 45; bonus.push('No undo / no hints +45'); }
+    if (F.daily) { xp += 50; bonus.push('Daily deal +50'); }
+
+    CG.recordResult({
+      id: 'freecell', won: true, seconds: secs, score: Math.max(0, 2000 - F.moves * 4), xp: xp,
+      reason: 'FreeCell — ' + mode.label, daily: F.daily,
+      flags: {
+        fc_tight_win: F.mode === 'tight',
+        fc_pure_win: F.undoCount === 0 && F.hintUsed === 0
+      }
+    });
+    CG.modal({
+      e: '\uD83C\uDFC6', title: 'Solved it.',
+      text: bonus.length ? bonus.join(' \u00B7 ') : 'All 52 home. Clean work.',
+      rows: [['Deal', '#' + F.deal], ['Time', CG.fmtTime(secs)], ['Moves', F.moves], ['XP earned', '+' + xp]],
+      actions: [
+        { label: 'New deal', cls: 'primary', fn: function () { start(F.mode, null); } },
+        { label: 'Replay this deal', fn: function () { start(F.mode, F.deal); } },
+        { label: 'Back to games', fn: function () { location.hash = '#/hub'; } }
+      ]
+    });
+    return true;
+  }
+
+  function startTimer() {
+    if (F.started) return;
+    F.started = Date.now();
+    tick = setInterval(function () {
+      if (!F || F.over) return;
+      F.elapsed = Math.floor((Date.now() - F.started) / 1000);
+      paintStats();
+    }, 500);
+  }
+  function stopTimer() { if (tick) { clearInterval(tick); tick = null; } }
+
+  /* ---------------- view ---------------- */
+  function start(modeKey, dealNo, dailyKey) {
+    stopTimer(); sel = null;
+    F = newGame(modeKey, dealNo);
+    F.daily = dailyKey || null;
+    autoPlaySafe();            // aces sitting on top go home before the clock starts
+    stopTimer();
+    F.moves = 0; F.started = 0; F.elapsed = 0; F.undos = [];
+    render();
+    if (dailyKey) CG.toast({ e: '\uD83D\uDCC5', title: 'Daily deal #' + F.deal, sub: 'Same deal for everyone today \u00B7 +50 XP' });
+  }
+
+  function paintStats() {
+    if (!root || !F) return;
+    set('#fc-time', CG.fmtTime(F.elapsed));
+    set('#fc-moves', F.moves);
+    set('#fc-free', freeCells() + '/' + F.cellCount);
+    set('#fc-deal', '#' + F.deal);
+  }
+  function set(q, v) { var n = root.querySelector(q); if (n) n.textContent = v; }
+
+  function cardNode(c, pileKey, idx) {
+    var n = CG.el('div', 'card playable' + (isRed(c) ? ' red' : ''));
+    n.dataset.pile = pileKey; n.dataset.idx = idx;
+    n.innerHTML = '<div class="corner">' + RANKS[c.r] + '<br>' + SUITS[c.s] + '</div>' +
+                  '<div class="pip">' + SUITS[c.s] + '</div>' +
+                  '<div class="corner bot">' + RANKS[c.r] + '<br>' + SUITS[c.s] + '</div>';
+    n.setAttribute('aria-label', RANKS[c.r] + SUITS[c.s]);
+    if (sel && sel.pile === pileKey && idx >= sel.idx) n.classList.add('sel');
+    return n;
+  }
+
+  function render() {
+    if (!root || !F) return;
+    var board = root.querySelector('#fc-board');
+    board.innerHTML = '';
+
+    var rowTop = CG.el('div', 'row-free');
+    rowTop.style.gridTemplateColumns = 'repeat(' + (F.cellCount + 1 + 4) + ', 1fr)';
+    for (var i = 0; i < F.cellCount; i++) {
+      var cp = CG.el('div', 'pile slot cell');
+      cp.dataset.pile = 'c' + i;
+      if (F.cells[i]) cp.appendChild(cardNode(F.cells[i], 'c' + i, 0));
+      rowTop.appendChild(cp);
+    }
+    rowTop.appendChild(CG.el('div', ''));
+    for (var f = 0; f < 4; f++) {
+      var fp = CG.el('div', 'pile slot found');
+      fp.dataset.pile = 'f' + f; fp.dataset.suit = SUITS[f];
+      var tc = top(F.found[f]);
+      if (tc) fp.appendChild(cardNode(tc, 'f' + f, F.found[f].length - 1));
+      rowTop.appendChild(fp);
+    }
+    board.appendChild(rowTop);
+
+    var tab = CG.el('div', 'tableau8');
+    for (var col = 0; col < 8; col++) {
+      var p = CG.el('div', 'pile col' + (F.tab[col].length ? '' : ' slot'));
+      p.dataset.pile = 't' + col;
+      F.tab[col].forEach(function (c, k) {
+        var n = cardNode(c, 't' + col, k);
+        n.style.zIndex = k + 1;
+        p.appendChild(n);
+      });
+      tab.appendChild(p);
+    }
+    board.appendChild(tab);
+
+    layout();
+    paintStats();
+    var un = root.querySelector('#fc-undo'); if (un) un.disabled = !F.undos.length || F.over;
+    var af = root.querySelector('#fc-auto'); if (af) af.disabled = !canAutoFinish();
+    var hn = root.querySelector('#fc-hint'); if (hn) hn.textContent = '\uD83D\uDCA1 Hint (' + F.hintsLeft + ')';
+  }
+
+  function layout() {
+    if (!root) return;
+    var cols = root.querySelectorAll('.tableau8 .pile');
+    for (var i = 0; i < cols.length; i++) {
+      var p = cols[i], h = p.clientWidth * 1.4, kids = p.children, y = 0, last = 0;
+      for (var k = 0; k < kids.length; k++) {
+        kids[k].style.top = y + 'px';
+        last = y; y += h * 0.245;
+      }
+      p.style.minHeight = (kids.length ? last + h : h) + 'px';
+    }
+  }
+
+  /* ---------------- input ---------------- */
+  function afterMove() {
+    sel = null;
+    autoPlaySafe();
+    render();
+    if (!checkWin() && !anyMoveLeft()) deadEnd();
+  }
+  function deadEnd() {
+    F.over = true; stopTimer(); CG.sfx.bad();
+    CG.recordResult({ id: 'freecell', won: false, seconds: F.elapsed, xp: 12, reason: 'FreeCell attempt' });
+    CG.modal({
+      e: '\uD83E\uDDF1', title: 'Stuck — no moves left',
+      text: 'Undo your way back out, or take a fresh deal.',
+      rows: [['Deal', '#' + F.deal], ['Cards home', F.found.reduce(function (n, x) { return n + x.length; }, 0) + ' / 52'], ['Moves', F.moves]],
+      actions: [
+        { label: 'Undo last move', cls: 'primary', fn: function () { F.over = false; undo(); } },
+        { label: 'New deal', fn: function () { start(F.mode, null); } }
+      ]
+    });
+  }
+
+  function onClick(ev) {
+    if (!F) return;
+    var pileEl = ev.target.closest ? ev.target.closest('.pile') : null;
+    if (!pileEl || F.over) return;
+    var cardEl = ev.target.closest('.card');
+    var destKey = pileEl.dataset.pile;
+
+    if (cardEl && cardEl.dataset.pile) {
+      var key = cardEl.dataset.pile, idx = +cardEl.dataset.idx;
+      if (sel && (sel.pile !== key || sel.idx !== idx)) {
+        if (doMove(sel.pile, sel.idx, key)) { afterMove(); return; }
+      }
+      if (sel && sel.pile === key && sel.idx === idx) { sel = null; render(); return; }
+      if (key[0] === 'f') { sel = null; render(); return; }
+      if (key[0] === 't' && !runOk(+key.slice(1), idx)) {
+        CG.toast({ e: '\u26D4', title: 'Not a movable run', sub: 'Pick the top card, or a clean descending, alternating-colour run.' });
+        sel = null; render(); return;
+      }
+      sel = { pile: key, idx: idx }; CG.sfx.tap(); render();
+      return;
+    }
+    if (sel) { if (doMove(sel.pile, sel.idx, destKey)) { afterMove(); return; } }
+    sel = null; render();
+  }
+
+  function onDouble(ev) {
+    if (!F || F.over) return;
+    var cardEl = ev.target.closest ? ev.target.closest('.card') : null;
+    if (!cardEl || !cardEl.dataset.pile) return;
+    var key = cardEl.dataset.pile, idx = +cardEl.dataset.idx;
+    if (key[0] === 'f') return;
+    if (sendHome(key, idx)) { afterMove(); return; }
+    // otherwise park it in the first open free cell
+    if (key[0] === 't' && idx === F.tab[+key.slice(1)].length - 1) {
+      for (var i = 0; i < F.cells.length; i++) if (!F.cells[i]) { if (doMove(key, idx, 'c' + i)) { afterMove(); return; } }
+    }
+  }
+
+  function onKey(ev) {
+    if (!F) return;
+    if (ev.key === 'u' || (ev.ctrlKey && ev.key === 'z')) { ev.preventDefault(); undo(); }
+    else if (ev.key === 'h') hint();
+    else if (ev.key === 'a' && canAutoFinish()) autoFinish();
+    else if (ev.key === 'n') start(F.mode, null);
+    else if (ev.key === 'Escape') { sel = null; render(); }
+  }
+
+  CG.register({
+    id: 'freecell',
+    name: 'FreeCell',
+    icon: '\u2663\uFE0F',
+    tagline: 'Every card face up. Nearly every deal is winnable — so it is all on you.',
+    mount: function (view) {
+      root = view;
+      var mode = MODES[CG.state.flags.fcMode] ? CG.state.flags.fcMode : 'classic';
+      view.innerHTML =
+        '<div class="gamebar">' +
+          '<h2>\u2663\uFE0F FreeCell</h2>' +
+          '<div class="seg" id="fc-modes"></div>' +
+          '<button class="btn primary" id="fc-new">New deal</button>' +
+          '<button class="btn" id="fc-daily">\uD83D\uDCC5 Daily</button>' +
+          '<button class="btn" id="fc-pick" title="Play a numbered deal">#</button>' +
+          '<button class="btn" id="fc-undo">\u21A9 Undo</button>' +
+          '<button class="btn" id="fc-hint">\uD83D\uDCA1 Hint (3)</button>' +
+          '<button class="btn" id="fc-auto">\u2B07 Auto-finish</button>' +
+          '<div class="spacer"></div>' +
+          '<div class="stat"><b id="fc-deal">#1</b><span>Deal</span></div>' +
+          '<div class="stat"><b id="fc-free">4/4</b><span>Free</span></div>' +
+          '<div class="stat"><b id="fc-time">0:00</b><span>Time</span></div>' +
+          '<div class="stat"><b id="fc-moves">0</b><span>Moves</span></div>' +
+        '</div>' +
+        '<div class="board" id="fc-board"></div>' +
+        '<p class="empty-note" style="margin-top:18px">Click a card (or a run) then click where it goes \u00B7 double-click sends it home, ' +
+        'or parks it in a free cell \u00B7 aces and safe cards fly home by themselves \u00B7 keys: <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>N</b> new deal.</p>';
+
+      var seg = view.querySelector('#fc-modes');
+      Object.keys(MODES).forEach(function (k) {
+        var b = CG.el('button', k === mode ? 'on' : '', MODES[k].label + ' \u00B7 ' + MODES[k].cells);
+        b.title = MODES[k].desc;
+        b.onclick = function () {
+          CG.state.flags.fcMode = k; CG.save();
+          seg.querySelectorAll('button').forEach(function (x) { x.classList.remove('on'); });
+          b.classList.add('on');
+          start(k, null);
+        };
+        seg.appendChild(b);
+      });
+
+      view.querySelector('#fc-new').onclick = function () { start(F ? F.mode : mode, null); };
+      view.querySelector('#fc-undo').onclick = undo;
+      view.querySelector('#fc-hint').onclick = hint;
+      view.querySelector('#fc-auto').onclick = autoFinish;
+      view.querySelector('#fc-daily').onclick = function () {
+        var key = 'fc-' + CG.todayKey();
+        if (CG.state.dailyDone[key]) CG.toast({ e: '\u2705', title: 'Daily already solved', sub: 'Replaying for fun \u2014 no bonus XP.' });
+        var n = 1 + Math.floor(CG.rngFor(key)() * 32000);
+        start('classic', n, key);
+      };
+      view.querySelector('#fc-pick').onclick = function () {
+        var n = prompt('Deal number (1 - 1000000):', F ? F.deal : 1);
+        n = parseInt(n, 10);
+        if (n > 0) start(F ? F.mode : mode, n);
+      };
+
+      view.addEventListener('click', onClick);
+      view.addEventListener('dblclick', onDouble);
+      document.addEventListener('keydown', onKey);
+      window.addEventListener('resize', layout);
+
+      if (location.search.indexOf('dev=1') >= 0) window.__fc = { state: function () { return F; }, render: render };
+      start(mode, null);
+    },
+    unmount: function () {
+      stopTimer();
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', layout);
+      F = null; sel = null; root = null;
+    }
+  });
+})();

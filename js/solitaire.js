@@ -1,0 +1,542 @@
+/* ============================================================
+   Klondike Solitaire
+   Modes: Draw 1 · Draw 3 · Speedrun (5:00 countdown) · Daily deal
+   Click a card to pick it up, click where it goes. Double-click
+   sends a card home. Undo, hints (3) and auto-finish included.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  var SUITS = ['\u2660', '\u2665', '\u2666', '\u2663'];   // S H D C
+  var RANKS = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+  var SPEEDRUN_SECS = 300;
+
+  var MODES = {
+    draw1:    { label: 'Draw 1',   draw: 1, xp: 55,  desc: 'One card at a time. Relaxed.' },
+    draw3:    { label: 'Draw 3',   draw: 3, xp: 95,  desc: 'Three at a time — the real deal.' },
+    speedrun: { label: 'Speedrun', draw: 1, xp: 120, desc: 'Beat the clock: 5 minutes.', timed: true }
+  };
+
+  var G = null;        // live game state
+  var sel = null;      // { pile, idx }
+  var tick = null;     // timer interval
+  var root = null;     // view element
+
+  /* ---------------- model ---------------- */
+  function freshDeck(rand) {
+    var d = [];
+    for (var s = 0; s < 4; s++) for (var r = 1; r <= 13; r++) d.push({ r: r, s: s, up: false });
+    return CG.shuffle(d, rand);
+  }
+  function isRed(c) { return c.s === 1 || c.s === 2; }
+
+  function newGame(modeKey, seed) {
+    var mode = MODES[modeKey] || MODES.draw1;
+    var rand = seed ? CG.rngFor(seed) : Math.random;
+    var deck = freshDeck(rand);
+    var g = {
+      mode: modeKey, draw: mode.draw, timed: !!mode.timed, seed: seed || null,
+      stock: [], waste: [], found: [[], [], [], []], tab: [[], [], [], [], [], [], []],
+      moves: 0, score: 0, started: 0, elapsed: 0, over: false, won: false,
+      undos: [], undoCount: 0, hintsLeft: 3, hintUsed: 0, recycles: 0
+    };
+    for (var col = 0; col < 7; col++) {
+      for (var i = 0; i <= col; i++) {
+        var c = deck.pop(); c.up = (i === col); g.tab[col].push(c);
+      }
+    }
+    g.stock = deck;
+    return g;
+  }
+
+  function snapshot() {
+    if (!G) return;
+    G.undos.push(JSON.stringify({
+      stock: G.stock, waste: G.waste, found: G.found, tab: G.tab,
+      score: G.score, moves: G.moves, recycles: G.recycles
+    }));
+    if (G.undos.length > 400) G.undos.shift();
+  }
+  function undo() {
+    if (!G || !G.undos.length || G.over) return;
+    var s = JSON.parse(G.undos.pop());
+    G.stock = s.stock; G.waste = s.waste; G.found = s.found; G.tab = s.tab;
+    G.score = s.score; G.moves = s.moves; G.recycles = s.recycles;
+    G.undoCount++; sel = null;
+    CG.sfx.flip(); render();
+  }
+
+  /* ---------------- rules ---------------- */
+  function pileRef(key) {
+    if (key === 'w') return G.waste;
+    if (key[0] === 'f') return G.found[+key[1]];
+    if (key[0] === 't') return G.tab[+key[1]];
+    return null;
+  }
+  function top(a) { return a.length ? a[a.length - 1] : null; }
+
+  function canStack(card, destKey) {
+    var p = pileRef(destKey);
+    if (destKey[0] === 'f') {
+      var t = top(p);
+      if (!t) return card.r === 1 && card.s === +destKey[1];
+      return t.s === card.s && t.r === card.r - 1;
+    }
+    if (destKey[0] === 't') {
+      var tt = top(p);
+      if (!tt) return card.r === 13;
+      return tt.up && isRed(tt) !== isRed(card) && tt.r === card.r + 1;
+    }
+    return false;
+  }
+  // is the run starting at idx a legal movable sequence?
+  function runOk(colIdx, idx) {
+    var col = G.tab[colIdx];
+    if (!col[idx] || !col[idx].up) return false;
+    for (var i = idx; i < col.length - 1; i++) {
+      var a = col[i], b = col[i + 1];
+      if (!b.up || isRed(a) === isRed(b) || a.r !== b.r + 1) return false;
+    }
+    return true;
+  }
+
+  function doMove(fromKey, idx, destKey) {
+    var from = pileRef(fromKey), dest = pileRef(destKey);
+    if (!from || !dest) return false;
+    var moving = (fromKey[0] === 't') ? from.slice(idx) : [from[from.length - 1]];
+    if (!moving.length) return false;
+    if (destKey[0] === 'f' && moving.length > 1) return false;
+    if (!canStack(moving[0], destKey)) return false;
+
+    snapshot();
+    if (fromKey[0] === 't') from.length = idx; else from.pop();
+    for (var i = 0; i < moving.length; i++) dest.push(moving[i]);
+
+    // flip the newly exposed card
+    if (fromKey[0] === 't') {
+      var t = top(from);
+      if (t && !t.up) { t.up = true; G.score += 5; CG.sfx.flip(); }
+    }
+    // scoring
+    if (destKey[0] === 'f') G.score += 10;
+    else if (fromKey === 'w') G.score += 5;
+    else if (fromKey[0] === 'f') G.score -= 15;
+    G.score = Math.max(0, G.score);
+
+    G.moves++;
+    if (!G.started) startTimer();
+    CG.sfx.place();
+    return true;
+  }
+
+  function drawStock() {
+    if (G.over) return;
+    if (!G.stock.length) {
+      if (!G.waste.length) return;
+      snapshot();
+      while (G.waste.length) { var c = G.waste.pop(); c.up = false; G.stock.push(c); }
+      G.recycles++;
+      if (G.draw === 1) G.score = Math.max(0, G.score - 100);
+      G.moves++; CG.sfx.flip();
+    } else {
+      snapshot();
+      for (var i = 0; i < G.draw && G.stock.length; i++) {
+        var k = G.stock.pop(); k.up = true; G.waste.push(k);
+      }
+      G.moves++; CG.sfx.tap();
+    }
+    if (!G.started) startTimer();
+    sel = null; render();
+  }
+
+  function sendHome(fromKey, idx) {
+    var p = pileRef(fromKey);
+    if (!p || !p.length) return false;
+    if (fromKey[0] === 't' && idx !== p.length - 1) return false;
+    var card = top(p);
+    for (var f = 0; f < 4; f++) if (canStack(card, 'f' + f)) return doMove(fromKey, p.length - 1, 'f' + f);
+    return false;
+  }
+
+  function allUp() {
+    for (var c = 0; c < 7; c++) for (var i = 0; i < G.tab[c].length; i++) if (!G.tab[c][i].up) return false;
+    return true;
+  }
+  function canAutoFinish() { return !G.over && allUp() && !G.stock.length && G.waste.length <= 1; }
+
+  function autoFinish() {
+    if (!canAutoFinish()) return;
+    var step = function () {
+      if (G.over) return;
+      var did = false;
+      var keys = ['w', 't0', 't1', 't2', 't3', 't4', 't5', 't6'];
+      for (var i = 0; i < keys.length && !did; i++) {
+        var p = pileRef(keys[i]);
+        if (p && p.length) did = sendHome(keys[i], p.length - 1);
+      }
+      render();
+      if (did && !checkWin()) setTimeout(step, 70);
+      else checkWin();
+    };
+    step();
+  }
+
+  function findHint() {
+    // tableau / waste -> foundation
+    var keys = ['w', 't0', 't1', 't2', 't3', 't4', 't5', 't6'], i, f, c;
+    for (i = 0; i < keys.length; i++) {
+      var p = pileRef(keys[i]); c = top(p);
+      if (c && c.up) for (f = 0; f < 4; f++) if (canStack(c, 'f' + f)) return { from: keys[i], idx: p.length - 1, to: 'f' + f };
+    }
+    // tableau -> tableau (prefer moves that free a face-down card or empty a column)
+    var best = null;
+    for (var col = 0; col < 7; col++) {
+      var cards = G.tab[col];
+      for (var idx = 0; idx < cards.length; idx++) {
+        if (!cards[idx].up || !runOk(col, idx)) continue;
+        for (var d = 0; d < 7; d++) {
+          if (d === col) continue;
+          if (!canStack(cards[idx], 't' + d)) continue;
+          var frees = idx > 0 && !cards[idx - 1].up;
+          var emptiesCol = idx === 0;
+          var pointless = emptiesCol && !G.tab[d].length;      // king shuffling between holes
+          if (pointless) continue;
+          var mv = { from: 't' + col, idx: idx, to: 't' + d, rank: frees ? 3 : (emptiesCol ? 1 : 2) };
+          if (!best || mv.rank > best.rank) best = mv;
+        }
+        break; // only the longest legal run per column matters most
+      }
+    }
+    if (best) return best;
+    // waste -> tableau
+    c = top(G.waste);
+    if (c) for (var t = 0; t < 7; t++) if (canStack(c, 't' + t)) return { from: 'w', idx: G.waste.length - 1, to: 't' + t };
+    if (G.stock.length || G.waste.length > 1) return { from: 'stock' };
+    return null;
+  }
+
+  function hint() {
+    if (!G || G.over) return;
+    if (G.hintsLeft <= 0) { CG.toast({ e: '🙈', title: 'Out of hints', sub: 'Three per deal — you’ve got this.' }); return; }
+    var h = findHint();
+    if (!h) { CG.toast({ e: '🤷', title: 'No moves left', sub: 'Try a new deal or undo a few steps.' }); return; }
+    G.hintsLeft--; G.hintUsed++;
+    render();
+    if (h.from === 'stock') {
+      var sEl = root.querySelector('[data-pile="stock"]');
+      if (sEl) { sEl.classList.add('hint'); setTimeout(function () { sEl.classList.remove('hint'); }, 1300); }
+      CG.toast({ e: '💡', title: 'Draw a card', sub: 'Nothing on the board right now.' });
+      return;
+    }
+    var a = root.querySelector('[data-pile="' + h.from + '"][data-idx="' + h.idx + '"]');
+    var b = root.querySelector('[data-pile="' + h.to + '"]');
+    [a, b].forEach(function (n) {
+      if (!n) return;
+      n.classList.add('hint');
+      setTimeout(function () { n.classList.remove('hint'); }, 1600);
+    });
+  }
+
+  /* ---------------- win / lose ---------------- */
+  function checkWin() {
+    if (G.over) return false;
+    var done = G.found.reduce(function (n, f) { return n + f.length; }, 0);
+    if (done < 52) return false;
+    G.over = true; G.won = true; stopTimer();
+    CG.sfx.win();
+
+    var secs = G.elapsed;
+    var mode = MODES[G.mode];
+    var xp = mode.xp;
+    var bonus = [];
+    if (secs && secs < 180) { xp += 40; bonus.push('Under 3 min +40'); }
+    else if (secs && secs < 300) { xp += 20; bonus.push('Under 5 min +20'); }
+    if (G.undoCount === 0 && G.hintUsed === 0) { xp += 35; bonus.push('No undo / no hints +35'); }
+    if (G.seed) { xp += 50; bonus.push('Daily deal +50'); }
+
+    CG.recordResult({
+      id: 'solitaire', won: true, seconds: secs, score: G.score, xp: xp,
+      reason: 'Solitaire — ' + mode.label, daily: G.seed ? G.seed : null,
+      flags: {
+        sol_draw3_win: G.mode === 'draw3',
+        sol_pure_win: G.undoCount === 0 && G.hintUsed === 0
+      }
+    });
+    CG.modal({
+      e: '🏆', title: 'You cleared the table!',
+      text: bonus.length ? bonus.join(' · ') : 'Nicely played.',
+      rows: [['Time', CG.fmtTime(secs)], ['Moves', G.moves], ['Score', G.score], ['XP earned', '+' + xp]],
+      actions: [
+        { label: 'Play again', cls: 'primary', fn: function () { start(G.mode, null); } },
+        { label: 'Back to games', fn: function () { location.hash = '#/hub'; } }
+      ]
+    });
+    return true;
+  }
+
+  function timeOut() {
+    G.over = true; stopTimer(); CG.sfx.bad();
+    CG.recordResult({ id: 'solitaire', won: false, seconds: SPEEDRUN_SECS, score: G.score, xp: 10, reason: 'Speedrun attempt' });
+    CG.modal({
+      e: '⏰', title: 'Time!', text: 'The 5 minutes ran out — so close.',
+      rows: [['Cards home', G.found.reduce(function (n, f) { return n + f.length; }, 0) + ' / 52'], ['Moves', G.moves]],
+      actions: [
+        { label: 'Try again', cls: 'primary', fn: function () { start('speedrun', null); } },
+        { label: 'Switch to Draw 1', fn: function () { start('draw1', null); } }
+      ]
+    });
+  }
+
+  /* ---------------- timer ---------------- */
+  function startTimer() {
+    if (G.started) return;
+    G.started = Date.now();
+    tick = setInterval(function () {
+      if (!G || G.over) return;
+      G.elapsed = Math.floor((Date.now() - G.started) / 1000);
+      paintStats();
+      if (G.timed && G.elapsed >= SPEEDRUN_SECS) timeOut();
+    }, 500);
+  }
+  function stopTimer() { if (tick) { clearInterval(tick); tick = null; } }
+
+  /* ---------------- view ---------------- */
+  function start(modeKey, seed) {
+    stopTimer(); sel = null;
+    G = newGame(modeKey, seed);
+    render();
+    if (seed) CG.toast({ e: '📅', title: 'Daily deal', sub: 'Same cards for everyone today · +50 XP' });
+  }
+
+  function paintStats() {
+    if (!root || !G) return;
+    var t = root.querySelector('#sol-time'), m = root.querySelector('#sol-moves'), s = root.querySelector('#sol-score');
+    if (t) t.textContent = G.timed ? CG.fmtTime(Math.max(0, SPEEDRUN_SECS - G.elapsed)) : CG.fmtTime(G.elapsed);
+    if (m) m.textContent = G.moves;
+    if (s) s.textContent = G.score;
+  }
+
+  function cardNode(c, pileKey, idx, playable) {
+    var n = CG.el('div', 'card' + (c.up ? (isRed(c) ? ' red' : '') : ' down') + (playable ? ' playable' : ''));
+    n.dataset.pile = pileKey; n.dataset.idx = idx;
+    if (c.up) {
+      var lbl = RANKS[c.r] + SUITS[c.s];
+      n.innerHTML = '<div class="corner">' + RANKS[c.r] + '<br>' + SUITS[c.s] + '</div>' +
+                    '<div class="pip">' + SUITS[c.s] + '</div>' +
+                    '<div class="corner bot">' + RANKS[c.r] + '<br>' + SUITS[c.s] + '</div>';
+      n.setAttribute('aria-label', lbl);
+    }
+    if (sel && sel.pile === pileKey && sel.idx <= idx && pileKey[0] === 't') n.classList.add('sel');
+    else if (sel && sel.pile === pileKey && sel.idx === idx) n.classList.add('sel');
+    return n;
+  }
+
+  function render() {
+    if (!root || !G) return;
+    var board = root.querySelector('#sol-board');
+    board.innerHTML = '';
+
+    /* top row: stock, waste, gap, 4 foundations */
+    var rowTop = CG.el('div', 'row-top');
+
+    var stock = CG.el('div', 'pile slot stockpile');
+    stock.dataset.pile = 'stock';
+    if (G.stock.length) {
+      stock.appendChild(CG.el('div', 'card down'));
+    } else {
+      stock.appendChild(CG.el('div', 'stock-empty', G.waste.length ? '\u21BB' : '\u00D7'));
+    }
+    rowTop.appendChild(stock);
+
+    var waste = CG.el('div', 'pile');
+    waste.dataset.pile = 'w';
+    var show = G.waste.slice(-3);
+    show.forEach(function (c, i) {
+      var idx = G.waste.length - show.length + i;
+      var n = cardNode(c, 'w', idx, idx === G.waste.length - 1);
+      n.style.left = (i * 13) + '%';
+      n.style.zIndex = 10 + i;
+      waste.appendChild(n);
+    });
+    rowTop.appendChild(waste);
+
+    rowTop.appendChild(CG.el('div', ''));   // visual gap
+
+    for (var f = 0; f < 4; f++) {
+      var fp = CG.el('div', 'pile slot found');
+      fp.dataset.pile = 'f' + f;
+      fp.dataset.suit = SUITS[f];
+      var tc = top(G.found[f]);
+      if (tc) fp.appendChild(cardNode(tc, 'f' + f, G.found[f].length - 1, true));
+      rowTop.appendChild(fp);
+    }
+    board.appendChild(rowTop);
+
+    /* tableau */
+    var tab = CG.el('div', 'tableau');
+    for (var col = 0; col < 7; col++) {
+      var p = CG.el('div', 'pile col' + (G.tab[col].length ? '' : ' slot'));
+      p.dataset.pile = 't' + col;
+      G.tab[col].forEach(function (c, i) {
+        var n = cardNode(c, 't' + col, i, c.up);
+        n.dataset.step = i;
+        n.style.zIndex = i + 1;
+        p.appendChild(n);
+      });
+      tab.appendChild(p);
+    }
+    board.appendChild(tab);
+
+    layout();
+    paintStats();
+
+    var af = root.querySelector('#sol-auto');
+    if (af) af.disabled = !canAutoFinish();
+    var un = root.querySelector('#sol-undo');
+    if (un) un.disabled = !G.undos.length || G.over;
+    var hn = root.querySelector('#sol-hint');
+    if (hn) hn.textContent = '💡 Hint (' + G.hintsLeft + ')';
+  }
+
+  // position tableau cards (offsets depend on measured card width)
+  function layout() {
+    if (!root) return;
+    var cols = root.querySelectorAll('.tableau .pile');
+    for (var i = 0; i < cols.length; i++) {
+      var p = cols[i], w = p.clientWidth, h = w * 1.4;
+      var kids = p.children, y = 0, lastTop = 0;
+      for (var k = 0; k < kids.length; k++) {
+        kids[k].style.top = y + 'px';
+        lastTop = y;
+        y += kids[k].classList.contains('down') ? h * 0.15 : h * 0.26;
+      }
+      p.style.minHeight = (kids.length ? lastTop + h : h) + 'px';
+    }
+  }
+
+  /* ---------------- input ---------------- */
+  function onClick(ev) {
+    if (!G) return;
+    var cardEl = ev.target.closest ? ev.target.closest('.card') : null;
+    var pileEl = ev.target.closest ? ev.target.closest('.pile') : null;
+    if (!pileEl) return;
+    var pileKey = pileEl.dataset.pile;
+
+    if (pileKey === 'stock') { drawStock(); return; }
+    if (G.over) return;
+
+    // a card was clicked
+    if (cardEl && cardEl.dataset.pile) {
+      var key = cardEl.dataset.pile, idx = +cardEl.dataset.idx;
+
+      if (sel && (sel.pile !== key || sel.idx !== idx)) {
+        if (doMove(sel.pile, sel.idx, key)) { sel = null; render(); checkWin(); return; }
+      }
+      if (sel && sel.pile === key && sel.idx === idx) { sel = null; render(); return; }
+
+      // select
+      var c = pileRef(key)[idx];
+      if (!c || !c.up) { sel = null; render(); return; }
+      if (key[0] === 't' && !runOk(+key[1], idx)) { sel = null; render(); return; }
+      if (key === 'w' && idx !== G.waste.length - 1) { sel = null; render(); return; }
+      sel = { pile: key, idx: idx }; CG.sfx.tap(); render();
+      return;
+    }
+
+    // empty pile clicked
+    if (sel) {
+      if (doMove(sel.pile, sel.idx, pileKey)) { sel = null; render(); checkWin(); return; }
+    }
+    sel = null; render();
+  }
+
+  function onDouble(ev) {
+    if (!G || G.over) return;
+    var cardEl = ev.target.closest ? ev.target.closest('.card') : null;
+    if (!cardEl || !cardEl.dataset.pile) return;
+    var key = cardEl.dataset.pile;
+    if (key[0] === 'f') return;
+    if (sendHome(key, +cardEl.dataset.idx)) { sel = null; render(); checkWin(); }
+  }
+
+  function onKey(ev) {
+    if (!G) return;
+    if (ev.key === ' ' ) { ev.preventDefault(); drawStock(); }
+    else if (ev.key === 'u' || (ev.ctrlKey && ev.key === 'z')) { ev.preventDefault(); undo(); }
+    else if (ev.key === 'h') hint();
+    else if (ev.key === 'a' && canAutoFinish()) autoFinish();
+    else if (ev.key === 'n') start(G.mode, null);
+    else if (ev.key === 'Escape') { sel = null; render(); }
+  }
+
+  // dev helper: open index.html?dev=1 to poke at the live game from the console
+  if (location.search.indexOf('dev=1') >= 0) {
+    window.__sol = { state: function () { return G; }, render: render, win: checkWin };
+  }
+
+  /* ---------------- registration ---------------- */
+  CG.register({
+    id: 'solitaire',
+    name: 'Klondike Solitaire',
+    icon: '\u2660\uFE0F',
+    tagline: 'The classic. Three modes, daily deals, zero ads.',
+    mount: function (view) {
+      root = view;
+      var mode = (CG.state.flags.solMode && MODES[CG.state.flags.solMode]) ? CG.state.flags.solMode : 'draw1';
+
+      view.innerHTML =
+        '<div class="gamebar">' +
+          '<h2>\u2660\uFE0F Solitaire</h2>' +
+          '<div class="seg" id="sol-modes"></div>' +
+          '<button class="btn primary" id="sol-new">New deal</button>' +
+          '<button class="btn" id="sol-daily">\uD83D\uDCC5 Daily</button>' +
+          '<button class="btn" id="sol-undo">\u21A9 Undo</button>' +
+          '<button class="btn" id="sol-hint">\uD83D\uDCA1 Hint (3)</button>' +
+          '<button class="btn" id="sol-auto">\u2B07 Auto-finish</button>' +
+          '<div class="spacer"></div>' +
+          '<div class="stat"><b id="sol-time">0:00</b><span>Time</span></div>' +
+          '<div class="stat"><b id="sol-moves">0</b><span>Moves</span></div>' +
+          '<div class="stat"><b id="sol-score">0</b><span>Score</span></div>' +
+        '</div>' +
+        '<div class="board" id="sol-board"></div>' +
+        '<p class="empty-note" style="margin-top:18px">Click a card, then click where it goes · double-click sends it home · ' +
+        'keys: <b>space</b> draw, <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>N</b> new deal.</p>';
+
+      var seg = view.querySelector('#sol-modes');
+      Object.keys(MODES).forEach(function (k) {
+        var b = CG.el('button', k === mode ? 'on' : '', MODES[k].label);
+        b.title = MODES[k].desc;
+        b.onclick = function () {
+          CG.state.flags.solMode = k; CG.save();
+          seg.querySelectorAll('button').forEach(function (x) { x.classList.remove('on'); });
+          b.classList.add('on');
+          start(k, null);
+        };
+        seg.appendChild(b);
+      });
+
+      view.querySelector('#sol-new').onclick = function () { start(G ? G.mode : mode, null); };
+      view.querySelector('#sol-daily').onclick = function () {
+        var key = CG.todayKey();
+        if (CG.state.dailyDone['sol-' + key]) CG.toast({ e: '\u2705', title: 'Daily already cleared', sub: 'Replaying for fun — no bonus XP.' });
+        start('draw1', 'sol-' + key);
+      };
+      view.querySelector('#sol-undo').onclick = undo;
+      view.querySelector('#sol-hint').onclick = hint;
+      view.querySelector('#sol-auto').onclick = autoFinish;
+
+      view.addEventListener('click', onClick);
+      view.addEventListener('dblclick', onDouble);
+      document.addEventListener('keydown', onKey);
+      window.addEventListener('resize', layout);
+
+      start(mode, null);
+    },
+    unmount: function () {
+      stopTimer();
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', layout);
+      G = null; sel = null; root = null;
+    }
+  });
+})();
