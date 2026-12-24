@@ -190,6 +190,16 @@
     }
   }
 
+  // Every modal action closes the modal before running, so this just makes
+  // sure the revealed board is actually on screen - on a phone the end panel
+  // can sit well above it.
+  function showBoardAction() {
+    return { label: 'Show board', fn: function () {
+      var g = root && root.querySelector('#ms-grid');
+      if (g && g.scrollIntoView) g.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } };
+  }
+
   // what your flags were actually worth, for the end-of-game panel
   function flagReport() {
     var right = 0, wrong = 0;
@@ -214,7 +224,8 @@
                                  ['Time', CG.fmtTime(B.elapsed)]]),
       actions: [
         { label: 'Again', cls: 'primary', fn: function () { start(B.level, B.mode, null); } },
-        { label: 'Back to games', fn: function () { location.hash = '#/hub'; } }
+        { label: 'Back to games', fn: function () { location.hash = '#/hub'; } },
+        showBoardAction()
       ]
     });
   }
@@ -229,7 +240,8 @@
       rows: flagReport().concat([['Revealed', B.opened + ' / ' + (B.w * B.h - B.mines)]]),
       actions: [
         { label: 'Try again', cls: 'primary', fn: function () { start(B.level, 'blitz', null); } },
-        { label: 'Switch to Classic', fn: function () { setMode('classic'); } }
+        { label: 'Switch to Classic', fn: function () { setMode('classic'); } },
+        showBoardAction()
       ]
     });
   }
@@ -266,7 +278,8 @@
       rows: [['Time', CG.fmtTime(secs)], ['Size', B.w + '×' + B.h + ' · ' + B.mines + ' mines'], ['XP earned', '+' + xp]],
       actions: [
         { label: 'Again', cls: 'primary', fn: function () { start(B.level, B.mode, null); } },
-        { label: 'Back to games', fn: function () { location.hash = '#/hub'; } }
+        { label: 'Back to games', fn: function () { location.hash = '#/hub'; } },
+        showBoardAction()
       ]
     });
     return true;
