@@ -22,6 +22,14 @@
   function isRed(c) { return c.s === 1 || c.s === 2; }
   function top(a) { return a.length ? a[a.length - 1] : null; }
 
+  // animation keys, shuffled per deal and unrelated to what the card is
+  function tagCards(deck) {
+    var ids = [];
+    for (var i = 0; i < deck.length; i++) ids.push(i);
+    CG.shuffle(ids);
+    for (i = 0; i < deck.length; i++) deck[i].k = ids[i];
+  }
+
   function newGame(modeKey, dealNo) {
     var mode = MODES[modeKey] || MODES.classic;
     if (!dealNo) dealNo = 1 + Math.floor(Math.random() * 1000000);
@@ -37,6 +45,7 @@
     };
     for (var i = 0; i < mode.cells; i++) f.cells.push(null);
     for (var k = 0; k < 52; k++) f.tab[k % 8].push(deck[k]);
+    tagCards(deck);
     return f;
   }
 
@@ -46,9 +55,11 @@
   }
   function undo() {
     if (!F || !F.undos.length || F.over) return;
+    var before = CG.flipCapture(root);
     var s = JSON.parse(F.undos.pop());
     F.cells = s.cells; F.found = s.found; F.tab = s.tab; F.moves = s.moves;
-    F.undoCount++; CG.sfx.flip(); render();
+    F.undoCount++; CG.sfx.flip();
+    render(); CG.flipPlay(root, before);
   }
 
   /* ---------------- rules ---------------- */
@@ -201,11 +212,12 @@
     if (!canAutoFinish()) return;
     var step = function () {
       if (!F || F.over) return;
+      var before = CG.flipCapture(root);
       var did = false, i;
       for (i = 0; i < F.cells.length && !did; i++) if (F.cells[i]) did = sendHome('c' + i, 0);
       for (i = 0; i < 8 && !did; i++) if (F.tab[i].length) did = sendHome('t' + i, F.tab[i].length - 1);
-      render();
-      if (did && !checkWin()) setTimeout(step, 60);
+      render(); CG.flipPlay(root, before, 150);
+      if (did && !checkWin()) setTimeout(step, 110);
       else checkWin();
     };
     step();
@@ -376,7 +388,7 @@
      nothing has to be measured or positioned card by card afterwards. */
   function cardHtml(c, pileKey, idx, extra, dead) {
     return '<div class="card' + (dead ? ' dead' : ' playable') + (isRed(c) ? ' red' : '') +
-      '" data-pile="' + pileKey + '" data-idx="' + idx + '"' +
+      '" data-c="' + c.k + '" data-pile="' + pileKey + '" data-idx="' + idx + '"' +
       (extra ? ' style="' + extra + '"' : '') +
       ' aria-label="' + RANKS[c.r] + SUITS[c.s] + '">' +
       '<div class="corner"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>' +
@@ -436,9 +448,10 @@
   }
 
   /* ---------------- input: drag, or one smart tap ---------------- */
-  function afterMove() {
+  function afterMove(before) {
     autoPlaySafe();
     render();
+    CG.flipPlay(root, before);
     if (!checkWin() && !anyMoveLeft()) deadEnd();
   }
   function deadEnd() {
@@ -521,12 +534,18 @@
         return out.concat(tableauTargets(card, len, info.pile));
       },
       drop: function (info, destKey) {
+        var moved = cardOf(info.pile, info.idx);
+        var before = CG.flipCapture(root);
+        // the dropped card is already under the pointer, so it should not fly
+        // in from where it started; anything auto-played after it still does
+        if (moved) delete before[moved.k];
         if (!doMove(info.pile, info.idx, destKey)) return false;
-        afterMove(); return true;
+        afterMove(before); return true;
       },
       tap: function (pile, idx) {
+        var before = CG.flipCapture(root);
         if (!smartMove(pile, idx)) return false;
-        afterMove(); return true;
+        afterMove(before); return true;
       }
     };
   }

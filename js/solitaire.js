@@ -31,6 +31,17 @@
   }
   function isRed(c) { return c.s === 1 || c.s === 2; }
 
+  // animation keys, shuffled per deal: a face-down card can travel on screen
+  // without revealing what it is to anyone reading the DOM
+  function tagCards(g) {
+    var all = g.stock.slice();
+    for (var c = 0; c < 7; c++) all = all.concat(g.tab[c]);
+    var ids = [];
+    for (var i = 0; i < all.length; i++) ids.push(i);
+    CG.shuffle(ids);
+    for (i = 0; i < all.length; i++) all[i].k = ids[i];
+  }
+
   function newGame(modeKey, seed) {
     var mode = MODES[modeKey] || MODES.draw1;
     var rand = seed ? CG.rngFor(seed) : Math.random;
@@ -47,6 +58,7 @@
       }
     }
     g.stock = deck;
+    tagCards(g);
     return g;
   }
 
@@ -60,11 +72,12 @@
   }
   function undo() {
     if (!G || !G.undos.length || G.over) return;
+    var before = CG.flipCapture(root);
     var s = JSON.parse(G.undos.pop());
     G.stock = s.stock; G.waste = s.waste; G.found = s.found; G.tab = s.tab;
     G.score = s.score; G.moves = s.moves; G.recycles = s.recycles;
     G.undoCount++;
-    CG.sfx.flip(); render();
+    CG.sfx.flip(); render(); CG.flipPlay(root, before);
   }
 
   /* ---------------- rules ---------------- */
@@ -132,6 +145,7 @@
 
   function drawStock() {
     if (G.over) return;
+    var before = CG.flipCapture(root);
     if (!G.stock.length) {
       if (!G.waste.length) return;
       snapshot();
@@ -147,7 +161,7 @@
       G.moves++; CG.sfx.tap();
     }
     if (!G.started) startTimer();
-    render();
+    render(); CG.flipPlay(root, before);
   }
 
   function sendHome(fromKey, idx) {
@@ -169,14 +183,15 @@
     if (!canAutoFinish()) return;
     var step = function () {
       if (G.over) return;
+      var before = CG.flipCapture(root);
       var did = false;
       var keys = ['w', 't0', 't1', 't2', 't3', 't4', 't5', 't6'];
       for (var i = 0; i < keys.length && !did; i++) {
         var p = pileRef(keys[i]);
         if (p && p.length) did = sendHome(keys[i], p.length - 1);
       }
-      render();
-      if (did && !checkWin()) setTimeout(step, 70);
+      render(); CG.flipPlay(root, before, 150);
+      if (did && !checkWin()) setTimeout(step, 110);
       else checkWin();
     };
     step();
@@ -322,11 +337,12 @@
      a move costs a single parse instead of rebuilding 52 elements. */
   function cardHtml(c, pileKey, idx, extra) {
     if (!c.up) {
-      return '<div class="card down"' + (pileKey ? ' data-pile="' + pileKey + '" data-idx="' + idx + '"' : '') +
+      return '<div class="card down" data-c="' + c.k + '"' +
+             (pileKey ? ' data-pile="' + pileKey + '" data-idx="' + idx + '"' : '') +
              (extra ? ' style="' + extra + '"' : '') + '></div>';
     }
     return '<div class="card playable' + (isRed(c) ? ' red' : '') +
-      '" data-pile="' + pileKey + '" data-idx="' + idx + '"' +
+      '" data-c="' + c.k + '" data-pile="' + pileKey + '" data-idx="' + idx + '"' +
       (extra ? ' style="' + extra + '"' : '') +
       ' aria-label="' + RANKS[c.r] + SUITS[c.s] + '">' +
       '<div class="corner"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>' +
@@ -342,7 +358,7 @@
 
     /* stock, waste, gap, four foundations */
     var h = '<div class="row-top"><div class="pile slot stockpile" data-pile="stock">';
-    h += G.stock.length ? '<div class="card down"></div>'
+    h += G.stock.length ? cardHtml(G.stock[G.stock.length - 1], '', -1, '')
                         : '<div class="stock-empty">' + (G.waste.length ? '\u21BB' : '\u00D7') + '</div>';
     h += '</div><div class="pile" data-pile="w">';
     var show = G.waste.slice(-3);
@@ -454,12 +470,16 @@
         return out.concat(tableauTargets(card, info.pile));
       },
       drop: function (info, destKey) {
+        var moved = cardOf(info.pile, info.idx);
+        var before = CG.flipCapture(root);
+        if (moved) delete before[moved.k];      // it is already where the pointer left it
         if (!doMove(info.pile, info.idx, destKey)) return false;
-        render(); checkWin(); return true;
+        render(); CG.flipPlay(root, before); checkWin(); return true;
       },
       tap: function (pile, idx) {
+        var before = CG.flipCapture(root);
         if (!smartMove(pile, idx)) return false;
-        render(); checkWin(); return true;
+        render(); CG.flipPlay(root, before); checkWin(); return true;
       }
     };
   }

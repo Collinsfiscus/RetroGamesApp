@@ -262,6 +262,50 @@ var CG = (function () {
   }
   function set(id, v) { var n = document.getElementById(id); if (n) n.textContent = v; }
 
+  /* ---------- card movement (FLIP) ----------
+     The board is re-rendered wholesale on every move, so a card's element is
+     never the same object twice. Instead: note where every card was, let the
+     re-render happen, then start each card from where it used to be and let
+     it travel to where it now is. Only transforms animate, so it composites
+     on the GPU rather than re-laying anything out mid-flight. */
+  var FLIP_MS = 190;
+  function flipCapture(root) {
+    var map = {}, nodes = root.querySelectorAll('.card[data-c]');
+    for (var i = 0; i < nodes.length; i++) map[nodes[i].dataset.c] = nodes[i].getBoundingClientRect();
+    return map;
+  }
+  function flipPlay(root, first, ms) {
+    if (!first) return;
+    ms = ms || FLIP_MS;
+    var nodes = root.querySelectorAll('.card[data-c]'), moved = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i], a = first[n.dataset.c];
+      if (!a) continue;
+      var b = n.getBoundingClientRect();
+      var dx = a.left - b.left, dy = a.top - b.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      n.style.transition = 'none';
+      n.style.transform = 'translate3d(' + dx + 'px,' + dy + 'px,0)';
+      n.dataset.z = n.style.zIndex || '';
+      n.style.zIndex = 50;                     // travel above the rest of the table
+      moved.push(n);
+    }
+    if (!moved.length) return;
+    requestAnimationFrame(function () {
+      moved.forEach(function (n) {
+        n.style.transition = 'transform ' + ms + 'ms cubic-bezier(.25,.8,.3,1)';
+        n.style.transform = '';
+      });
+      setTimeout(function () {
+        moved.forEach(function (n) {
+          n.style.transition = '';
+          n.style.zIndex = n.dataset.z || '';   // put back the stacking order the renderer gave it
+          delete n.dataset.z;
+        });
+      }, ms + 40);
+    });
+  }
+
   /* ---------- game registry ---------- */
   var GAMES = [];
   function register(def) { GAMES.push(def); }
@@ -278,6 +322,7 @@ var CG = (function () {
     xpForNext: xpForNext, titleFor: titleFor, total: total,
     rngFor: rngFor, shuffle: shuffle, todayKey: todayKey,
     el: el, fmtTime: fmtTime, pad: pad, toast: toast, modal: modal, closeModal: closeModal,
+    flipCapture: flipCapture, flipPlay: flipPlay, FLIP_MS: FLIP_MS,
     renderXp: renderXp, renderSound: renderSound, toggleSound: toggleSound,
     sfx: SFX, resetProfile: resetProfile
   };
