@@ -33,6 +33,19 @@ columns, and nearly every deal is winnable.
 - A **Home** counter tracks cards sent up, and **Restart** replays the exact deal you are on
 - Unlimited undo, three hints per deal, auto-finish, and a "you're stuck" detector that offers an undo
 
+### Difficulty
+Both card games carry a **difficulty slider**, because a true shuffle is not a fair fight.
+
+- **Gentle** — winnable, and the win is easy to find
+- **Standard** — always winnable; you may have to hunt for it
+- **Wild** — a true shuffle, unchecked. Some of these cannot be won by anybody
+
+That last line is the whole point. Random Klondike is brutal: measured with the solver here,
+fewer than half of shuffled deals could be won within its search budget. Other solitaire apps
+deal from solvable decks and never mention it, which is why this game felt harder than they do.
+Now it screens too — and the board tells you which deal you are on and whether it is known
+to be winnable.
+
 ### ♠ Klondike Solitaire
 The classic. **Draw 1**, **Draw 3**, or **Speedrun** (clear it inside five minutes).
 Undo, hints, auto-finish, standard Klondike scoring.
@@ -114,6 +127,7 @@ css/style.css       the whole theme
 js/core.js          profile, XP, levels, achievements, toasts, modals, seeded RNG, sound
 js/dnd.js           shared card dragging and smart-tap handling
 js/solver.js        FreeCell search, used to screen deals before dealing them
+js/sol-solver.js    Klondike search, same job for the Klondike deals
 js/freecell.js      FreeCell
 js/solitaire.js     Klondike
 js/minesweeper.js   Minesweeper
