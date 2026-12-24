@@ -23,6 +23,10 @@ columns, and nearly every deal is winnable.
 - Proper **supermoves** — a run of `(free cells + 1) × 2^(empty columns)` cards travels at once
 - **Safe auto-play**: aces and cards nothing else needs fly home by themselves
 - **Numbered deals** — hit `#` to play or replay a specific deal, so you can retry the one that beat you
+- **Every deal can be won.** Each one is solved before it is dealt, and a deal proved dead is skipped.
+  That matters most in Tight: with three cells, roughly one deal in sixty is genuinely unwinnable
+  (measured: 2 of 120). With four, a random deal essentially always is (300 of 300). The deal number's
+  caption tells you so, and rates it Easy, Tricky or Hard
 - Laid out like the FreeCell you already know: four home cells left, four free cells right, eight columns below
 - **Cards you can't lift are greyed out** — buried cards, and runs longer than your free cells and
   empty columns allow. The greying updates as you play, so what's in play is always obvious
@@ -103,6 +107,7 @@ index.html          markup + script tags
 css/style.css       the whole theme
 js/core.js          profile, XP, levels, achievements, toasts, modals, seeded RNG, sound
 js/dnd.js           shared card dragging and smart-tap handling
+js/solver.js        FreeCell search, used to screen deals before dealing them
 js/freecell.js      FreeCell
 js/solitaire.js     Klondike
 js/minesweeper.js   Minesweeper

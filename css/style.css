@@ -224,6 +224,12 @@ select,input[type=number]{
 .card.dragging{opacity:.28}
 /* buried, or more cards than you could lift right now: still readable, clearly not in play */
 .card.dead{filter:saturate(.3) brightness(.9);cursor:default}
+/* the deal number's caption doubles as the promise that it can be won */
+.rating{font-size:9.5px;letter-spacing:.4px;text-shadow:0 1px 2px rgba(4,32,22,.5)}
+.stat .rating{opacity:1}
+.rating.r-easy{color:var(--lime)}
+.rating.r-tricky{color:var(--sun)}
+.rating.r-hard{color:var(--coral)}
 .card.dead .corner,.card.dead .pip{opacity:.62}
 .card.nope{animation:nope .4s}
 @keyframes nope{

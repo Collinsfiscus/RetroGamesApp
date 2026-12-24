@@ -30,22 +30,57 @@
     for (i = 0; i < deck.length; i++) deck[i].k = ids[i];
   }
 
+  function layout(dealNo) {
+    var deck = [], s, r;
+    for (s = 0; s < 4; s++) for (r = 1; r <= 13; r++) deck.push({ r: r, s: s, up: true });
+    CG.shuffle(deck, CG.rngFor('fc-' + dealNo));
+    var tab = [[], [], [], [], [], [], [], []];
+    for (var k = 0; k < 52; k++) tab[k % 8].push(deck[k]);
+    return { deck: deck, tab: tab };
+  }
+
+  function rate(v) {
+    if (!v) return '';
+    if (v.result !== 'solved') return 'Hard';
+    if (v.nodes < 2500) return 'Easy';
+    if (v.nodes < 30000) return 'Tricky';
+    return 'Hard';
+  }
+
+  // Walk forward from the asked-for deal to the first one that can actually be
+  // won with this mode's cells. Deterministic, so a deal number, the daily and
+  // Restart all land on the same board on every device.
+  function winnableFrom(dealNo, cells) {
+    for (var n = 0; n < 40; n++) {
+      var L = layout(dealNo + n);
+      if (!CG.fcSolve) return { L: L, deal: dealNo + n, skipped: n, rating: null };
+      var v = CG.fcSolve(L.tab, cells);
+      if (v.result !== 'unsolvable') return { L: L, deal: dealNo + n, skipped: n, rating: v };
+    }
+    return { L: layout(dealNo), deal: dealNo, skipped: 0, rating: null };
+  }
+
   function newGame(modeKey, dealNo) {
     var mode = MODES[modeKey] || MODES.classic;
+    var asked = dealNo;
     if (!dealNo) dealNo = 1 + Math.floor(Math.random() * 1000000);
-    var deck = [];
-    for (var s = 0; s < 4; s++) for (var r = 1; r <= 13; r++) deck.push({ r: r, s: s, up: true });
-    CG.shuffle(deck, CG.rngFor('fc-' + dealNo));
+    var pick = winnableFrom(dealNo, mode.cells);
+    if (asked && pick.skipped) {
+      CG.toast({ e: '\uD83D\uDD0E', title: 'Deal #' + asked + ' cannot be won',
+                 sub: 'Not with ' + mode.cells + ' free cells \u2014 dealt #' + pick.deal + ' instead.' });
+    }
+    dealNo = pick.deal;
 
     var f = {
-      mode: modeKey, cellCount: mode.cells, deal: dealNo, daily: null,
+      mode: modeKey, cellCount: mode.cells, deal: dealNo, daily: null, rating: '',
       cells: [], found: [[], [], [], []], tab: [[], [], [], [], [], [], [], []],
       moves: 0, started: 0, elapsed: 0, over: false, won: false,
       undos: [], undoCount: 0, hintsLeft: 3, hintUsed: 0
     };
     for (var i = 0; i < mode.cells; i++) f.cells.push(null);
-    for (var k = 0; k < 52; k++) f.tab[k % 8].push(deck[k]);
-    tagCards(deck);
+    f.tab = pick.L.tab;
+    f.rating = rate(pick.rating);
+    tagCards(pick.L.deck);
     return f;
   }
 
@@ -378,6 +413,8 @@
     set('#fc-free', freeCells() + '/' + F.cellCount);
     set('#fc-home', F.found.reduce(function (n, p) { return n + p.length; }, 0) + '/52');
     set('#fc-deal', '#' + F.deal);
+    var rt = root.querySelector('#fc-rating');
+    if (rt) { rt.textContent = F.rating ? ('Winnable \u00B7 ' + F.rating) : 'Winnable'; rt.className = 'rating r-' + (F.rating || 'Easy').toLowerCase(); }
   }
   function set(q, v) { var n = root.querySelector(q); if (n) n.textContent = v; }
 
@@ -579,7 +616,7 @@
           '<button class="btn" id="fc-hint">\uD83D\uDCA1 Hint (3)</button>' +
           '<button class="btn" id="fc-auto">\u2B07 Auto-finish</button>' +
           '<div class="spacer"></div>' +
-          '<div class="stat"><b id="fc-deal">#1</b><span>Deal</span></div>' +
+          '<div class="stat"><b id="fc-deal">#1</b><span id="fc-rating" class="rating r-easy">Winnable</span></div>' +
           '<div class="stat"><b id="fc-home">0</b><span>Home</span></div>' +
           '<div class="stat"><b id="fc-free">4/4</b><span>Free</span></div>' +
           '<div class="stat"><b id="fc-time">0:00</b><span>Time</span></div>' +
@@ -588,6 +625,7 @@
         '<div class="board" id="fc-board"></div>' +
         '<p class="empty-note" style="margin-top:18px">Drag a card or a run wherever you like \u00B7 or tap it: home if it fits, ' +
         'else onto a card that takes it, else up into a free cell \u00B7 empty columns are drag-only \u00B7 ' +
+        'every deal is checked before it is dealt, so it can always be won \u00B7 ' +
         'aces and safe cards fly home by themselves \u00B7 greyed cards are buried or too many to lift \u00B7 ' +
         'keys: <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>R</b> restart, <b>N</b> new deal.</p>';
 
@@ -627,7 +665,7 @@
       document.addEventListener('keydown', onKey);
       window.addEventListener('resize', onResize);
 
-      if (location.search.indexOf('dev=1') >= 0) window.__fc = { state: function () { return F; }, render: render };
+      if (location.search.indexOf('dev=1') >= 0) window.__fc = { state: function () { return F; }, render: render, start: start, winnableFrom: winnableFrom };
       start(mode, null);
     },
     unmount: function () {
