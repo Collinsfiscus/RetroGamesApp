@@ -222,6 +222,9 @@ select,input[type=number]{
 .card.playable:hover{transform:translateY(-4px)}
 .card.hint{box-shadow:0 0 0 4px var(--sun),0 10px 22px rgba(5,40,28,.5);z-index:40!important}
 .card.dragging{opacity:.28}
+/* buried, or more cards than you could lift right now: still readable, clearly not in play */
+.card.dead{filter:saturate(.3) brightness(.9);cursor:default}
+.card.dead .corner,.card.dead .pip{opacity:.62}
 .card.nope{animation:nope .4s}
 @keyframes nope{
   0%,100%{transform:translateX(0)}
@@ -248,6 +251,13 @@ select,input[type=number]{
 }
 
 /* ---------- minesweeper ---------- */
+.mode-note{
+  margin:-8px 0 16px;padding:11px 15px;border-radius:14px;font-size:13.5px;line-height:1.5;
+  color:var(--dim);background:rgba(0,0,0,.16);border:1px solid rgba(255,255,255,.18)
+}
+.mode-note b{color:#fff}
+.ms-wrap{overflow-x:auto}
+
 .ms-wrap{display:flex;justify-content:center}
 .ms-grid{display:grid;gap:3px;background:rgba(0,0,0,.2);padding:10px;border-radius:18px;
   border:2px solid rgba(255,255,255,.26);user-select:none;touch-action:manipulation;max-width:100%;

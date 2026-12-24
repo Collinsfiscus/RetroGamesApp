@@ -24,6 +24,9 @@ columns, and nearly every deal is winnable.
 - **Safe auto-play**: aces and cards nothing else needs fly home by themselves
 - **Numbered deals** — hit `#` to play or replay a specific deal, so you can retry the one that beat you
 - Laid out like the FreeCell you already know: four home cells left, four free cells right, eight columns below
+- **Cards you can't lift are greyed out** — buried cards, and runs longer than your free cells and
+  empty columns allow. The greying updates as you play, so what's in play is always obvious
+- A **Home** counter tracks cards sent up, and **Restart** replays the exact deal you are on
 - Unlimited undo, three hints per deal, auto-finish, and a "you're stuck" detector that offers an undo
 
 ### ♠ Klondike Solitaire
@@ -31,9 +34,18 @@ The classic. **Draw 1**, **Draw 3**, or **Speedrun** (clear it inside five minut
 Undo, hints, auto-finish, standard Klondike scoring.
 
 ### 💣 Minesweeper
-Beginner / Intermediate / Expert / Custom, in three modes: **Classic**, **Blitz** (time bonus
-XP) and **Zen** (three lives, no heartbreak). The first click is always safe, chording works
-(double-click a number), and long-press flags on touch.
+Beginner / Intermediate / Expert / Custom, in three modes that actually play differently — and
+the app says which is which, in words, right under the toolbar:
+
+- **Classic** — untimed. The clock only keeps score. One mine ends it.
+- **Blitz** — the same board against a real countdown. Run out and you lose. Pays 1.8× XP plus
+  a point for every second left on the clock.
+- **Zen** — three lives instead of one; a mine just gets flagged for you. Half XP.
+
+The first click is always safe, chording works (double-click a number), and long-press flags on
+touch. **On a phone the wide boards stand up tall** rather than running off the side: Expert
+deals as 16×30 instead of 30×16, and cells shrink to fit the screen you are on. Square boards
+are never rotated, so the daily board is identical on every device.
 
 ### 🔢 2048
 Tiny 3×3, Classic 4×4 or Big 5×5. Arrow keys, WASD or swipe, with one undo.
@@ -55,7 +67,7 @@ click first can't change it. First clear of each is worth +50 XP.
 |---|---|
 | Card games | **Drag** a card or a run anywhere you like — legal landing spots light up |
 | | **Tap** it instead and it stacks itself: home if it fits, otherwise onto a card that takes it. A tap never spends a free cell or an empty column — those are deliberate, so you drag them |
-| | `U` undo · `H` hint · `A` auto-finish · `N` new deal · `space` draws in Klondike |
+| | `U` undo · `H` hint · `A` auto-finish · `N` new deal · `R` restarts the FreeCell deal · `space` draws in Klondike |
 | Minesweeper | Left-click reveals · right-click or long-press flags · double-click a number to chord |
 | 2048 | Arrow keys / WASD / swipe · `Z` undoes |
 

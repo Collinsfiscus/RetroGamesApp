@@ -93,6 +93,19 @@
     for (var i = 0; i < 8; i++) if (!F.tab[i].length && i !== exceptIdx) n++;
     return n;
   }
+  function liftCap() { return (freeCells() + 1) * Math.pow(2, emptyCols(-1)); }
+  // index of the first card in a column that can actually be picked up
+  function liveFrom(col) {
+    var cards = F.tab[col];
+    if (!cards.length) return 0;
+    var i = cards.length - 1;
+    while (i > 0) {
+      var a = cards[i - 1], b = cards[i];
+      if (isRed(a) !== isRed(b) && a.r === b.r + 1) i--; else break;
+    }
+    return Math.max(i, cards.length - liftCap());
+  }
+
   // how many cards can travel at once
   function maxMove(destKey) {
     var exc = (destKey && destKey[0] === 't' && !F.tab[+destKey.slice(1)].length) ? +destKey.slice(1) : -1;
@@ -321,6 +334,7 @@
     set('#fc-time', CG.fmtTime(F.elapsed));
     set('#fc-moves', F.moves);
     set('#fc-free', freeCells() + '/' + F.cellCount);
+    set('#fc-home', F.found.reduce(function (n, p) { return n + p.length; }, 0) + '/52');
     set('#fc-deal', '#' + F.deal);
   }
   function set(q, v) { var n = root.querySelector(q); if (n) n.textContent = v; }
@@ -330,8 +344,8 @@
      single assignment: 52 separate createElement calls per move was the
      thing eating frames. Card offsets ride on CSS custom properties, so
      nothing has to be measured or positioned card by card afterwards. */
-  function cardHtml(c, pileKey, idx, extra) {
-    return '<div class="card playable' + (isRed(c) ? ' red' : '') +
+  function cardHtml(c, pileKey, idx, extra, dead) {
+    return '<div class="card' + (dead ? ' dead' : ' playable') + (isRed(c) ? ' red' : '') +
       '" data-pile="' + pileKey + '" data-idx="' + idx + '"' +
       (extra ? ' style="' + extra + '"' : '') +
       ' aria-label="' + RANKS[c.r] + SUITS[c.s] + '">' +
@@ -360,11 +374,11 @@
     }
     h += '</div><div class="tableau8">';
     for (var col = 0; col < 8; col++) {
-      var cards = F.tab[col];
+      var cards = F.tab[col], live = liveFrom(col);
       h += '<div class="pile col' + (cards.length ? '' : ' slot') + '" data-pile="t' + col +
            '" style="--fmax:' + (Math.max(0, cards.length - 1) * step).toFixed(3) + '">';
       for (k = 0; k < cards.length; k++) {
-        h += cardHtml(cards[k], 't' + col, k, '--f:' + (k * step).toFixed(3) + ';z-index:' + (k + 1));
+        h += cardHtml(cards[k], 't' + col, k, '--f:' + (k * step).toFixed(3) + ';z-index:' + (k + 1), k < live);
       }
       h += '</div>';
     }
@@ -455,6 +469,10 @@
         var idx = +cardEl.dataset.idx;
         if (key[0] === 'c') return { pile: key, idx: 0, nodes: [cardEl] };
         if (!runOk(+key.slice(1), idx)) return null;
+        if (F.tab[+key.slice(1)].length - idx > liftCap()) {
+          CG.toast({ e: '\u270B', title: 'Too many to lift', sub: 'You can move ' + liftCap() + ' at once \u2014 free a cell or a column first.' });
+          return null;
+        }
         var nodes = [], all = root.querySelectorAll('[data-pile="' + key + '"]');
         for (var i = 0; i < all.length; i++) if (+all[i].dataset.idx >= idx) nodes.push(all[i]);
         return { pile: key, idx: idx, nodes: nodes };
@@ -485,6 +503,7 @@
     else if (ev.key === 'h') hint();
     else if (ev.key === 'a' && canAutoFinish()) autoFinish();
     else if (ev.key === 'n') start(F.mode, null);
+    else if (ev.key === 'r') start(F.mode, F.deal, F.daily);
   }
 
   CG.register({
@@ -502,18 +521,21 @@
           '<button class="btn primary" id="fc-new">New deal</button>' +
           '<button class="btn" id="fc-daily">\uD83D\uDCC5 Daily</button>' +
           '<button class="btn" id="fc-pick" title="Play a numbered deal">#</button>' +
+          '<button class="btn" id="fc-restart" title="Replay this exact deal from the start">\u21BA Restart</button>' +
           '<button class="btn" id="fc-undo">\u21A9 Undo</button>' +
           '<button class="btn" id="fc-hint">\uD83D\uDCA1 Hint (3)</button>' +
           '<button class="btn" id="fc-auto">\u2B07 Auto-finish</button>' +
           '<div class="spacer"></div>' +
           '<div class="stat"><b id="fc-deal">#1</b><span>Deal</span></div>' +
+          '<div class="stat"><b id="fc-home">0</b><span>Home</span></div>' +
           '<div class="stat"><b id="fc-free">4/4</b><span>Free</span></div>' +
           '<div class="stat"><b id="fc-time">0:00</b><span>Time</span></div>' +
           '<div class="stat"><b id="fc-moves">0</b><span>Moves</span></div>' +
         '</div>' +
         '<div class="board" id="fc-board"></div>' +
         '<p class="empty-note" style="margin-top:18px">Drag a card or a run wherever you like \u00B7 or just tap it and it lands where it should \u00B7 ' +
-        'aces and safe cards fly home by themselves \u00B7 keys: <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>N</b> new deal.</p>';
+        'aces and safe cards fly home by themselves \u00B7 greyed cards are buried or too many to lift \u00B7 ' +
+        'keys: <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>R</b> restart, <b>N</b> new deal.</p>';
 
       var seg = view.querySelector('#fc-modes');
       Object.keys(MODES).forEach(function (k) {
@@ -529,6 +551,9 @@
       });
 
       view.querySelector('#fc-new').onclick = function () { start(F ? F.mode : mode, null); };
+      view.querySelector('#fc-restart').onclick = function () {
+        if (F) start(F.mode, F.deal, F.daily);
+      };
       view.querySelector('#fc-undo').onclick = undo;
       view.querySelector('#fc-hint').onclick = hint;
       view.querySelector('#fc-auto').onclick = autoFinish;

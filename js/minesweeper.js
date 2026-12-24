@@ -1,9 +1,10 @@
 /* ============================================================
    Minesweeper
    Difficulties: Beginner · Intermediate · Expert · Custom
-   Modes: Classic · Blitz (clock pressure, bonus XP) · Zen (no
-   loss — mistakes just cost you a life) · Daily (seeded board)
-   First click is always safe. Chord with double-click.
+   Modes: Classic (untimed) · Blitz (real countdown, run out and you
+   lose) · Zen (three lives) · Daily (seeded board, same for everyone)
+   On a phone the big boards stand up tall instead of running off the
+   side of the screen. First click is always safe; chord by double-click.
    ============================================================ */
 (function () {
   'use strict';
@@ -15,21 +16,42 @@
     custom:       { label: 'Custom',       w: 12, h: 12, m: 22, xp: 50 }
   };
   var MODES = {
-    classic: { label: 'Classic', desc: 'One mistake and it’s over.' },
-    blitz:   { label: 'Blitz',   desc: 'Clear it fast — big time bonus, no safety net.' },
-    zen:     { label: 'Zen',     desc: 'Three lives, no timer pressure. Half XP.' }
+    classic: {
+      label: 'Classic', lives: 1, xpMult: 1,
+      desc: 'The normal game. Take as long as you like — the clock only keeps score. One mine ends it.'
+    },
+    blitz: {
+      label: 'Blitz', lives: 1, xpMult: 1.8, countdown: true,
+      desc: 'Same board, but against a countdown. Clear it before the clock runs out or you lose. Pays 1.8× XP, plus a bonus for every second left.'
+    },
+    zen: {
+      label: 'Zen', lives: 3, xpMult: 0.5,
+      desc: 'Three lives instead of one — hit a mine and it just gets flagged for you. No clock pressure, half XP.'
+    }
   };
+  // how long Blitz gives you: a comfortable pace, not a stunt
+  function parFor(w, h, mines) { return Math.round(w * h * 0.85 + mines * 2); }
+
+  // a phone is tall, not wide: stand the wide boards up rather than
+  // running them off the edge. Square boards are left alone, so the
+  // daily (Intermediate, 16x16) is the same board on every device.
+  function dimsFor(L) {
+    if (window.innerWidth < 760 && L.w > L.h) return { w: L.h, h: L.w };
+    return { w: L.w, h: L.h };
+  }
 
   var B = null, tick = null, root = null;
+  var setMode = function () {}, showNote = function () {};
 
   function newBoard(levelKey, modeKey, seed) {
-    var L = LEVELS[levelKey];
+    var L = LEVELS[levelKey], d = dimsFor(L), M = MODES[modeKey] || MODES.classic;
     return {
       level: levelKey, mode: modeKey, seed: seed || null,
-      w: L.w, h: L.h, mines: L.m,
+      limit: M.countdown ? parFor(d.w, d.h, L.m) : 0,
+      w: d.w, h: d.h, mines: L.m,
       cells: [],            // {mine, open, flag, n}
       placed: false, over: false, won: false,
-      opened: 0, flags: 0, lives: modeKey === 'zen' ? 3 : 1,
+      opened: 0, flags: 0, lives: M.lives,
       started: 0, elapsed: 0, flagsUsed: 0
     };
   }
@@ -185,6 +207,22 @@
     });
   }
 
+  function timeUp() {
+    B.over = true; stopTimer(); CG.sfx.bad();
+    B.cells.forEach(function (c) { if (c.mine) c.open = true; });
+    render();
+    CG.recordResult({ id: 'minesweeper', won: false, seconds: B.elapsed, xp: 10, reason: 'Blitz attempt' });
+    CG.modal({
+      e: '\u23F0', title: 'Out of time',
+      text: 'Blitz gave you ' + CG.fmtTime(B.limit) + ' on this board. Classic has no clock if you would rather think it through.',
+      rows: [['Revealed', B.opened + ' / ' + (B.w * B.h - B.mines)]],
+      actions: [
+        { label: 'Try again', cls: 'primary', fn: function () { start(B.level, 'blitz', null); } },
+        { label: 'Switch to Classic', fn: function () { setMode('classic'); } }
+      ]
+    });
+  }
+
   function checkWin() {
     if (B.over) return false;
     if (B.opened < B.w * B.h - B.mines) return false;
@@ -192,14 +230,14 @@
     B.cells.forEach(function (c) { if (c.mine && !c.flag) { c.flag = true; } });
     render();
 
-    var L = LEVELS[B.level], secs = B.elapsed;
-    var xp = L.xp, bonus = [];
+    var L = LEVELS[B.level], secs = B.elapsed, M = MODES[B.mode];
+    var xp = Math.round(L.xp * M.xpMult), bonus = [];
     if (B.mode === 'blitz') {
-      var par = L.w * L.h / 4;                      // rough par in seconds
-      if (secs < par) { xp = Math.round(xp * 1.8); bonus.push('Blitz par beaten ×1.8'); }
-      else { xp = Math.round(xp * 1.2); bonus.push('Blitz ×1.2'); }
+      bonus.push('Blitz \u00D71.8');
+      var left = Math.max(0, B.limit - secs);
+      if (left) { xp += left; bonus.push('+' + left + ' for ' + CG.fmtTime(left) + ' left on the clock'); }
     }
-    if (B.mode === 'zen') { xp = Math.round(xp * 0.5); bonus.push('Zen ×0.5'); }
+    if (B.mode === 'zen') bonus.push('Zen \u00D70.5');
     if (B.flagsUsed === 0) { xp += 25; bonus.push('No flags +25'); }
     if (B.seed) { xp += 50; bonus.push('Daily board +50'); }
 
@@ -230,6 +268,7 @@
       if (!B || B.over) return;
       B.elapsed = Math.floor((Date.now() - B.started) / 1000);
       paintStats();
+      if (B.limit && B.elapsed >= B.limit) timeUp();
     }, 500);
   }
   function stopTimer() { if (tick) { clearInterval(tick); tick = null; } }
@@ -237,15 +276,28 @@
   function paintStats() {
     if (!root || !B) return;
     var t = root.querySelector('#ms-time'), m = root.querySelector('#ms-mines'), l = root.querySelector('#ms-lives');
-    if (t) t.textContent = CG.fmtTime(B.elapsed);
+    var lbl = root.querySelector('#ms-timelbl');
+    if (t) {
+      t.textContent = B.limit ? CG.fmtTime(Math.max(0, B.limit - B.elapsed)) : CG.fmtTime(B.elapsed);
+      t.style.color = (B.limit && B.limit - B.elapsed <= 15 && !B.over) ? 'var(--coral)' : '';
+    }
+    if (lbl) lbl.textContent = B.limit ? 'Left' : 'Time';
     if (m) m.textContent = Math.max(0, (B.placed ? B.mines : LEVELS[B.level].m) - B.flags);
     if (l) l.textContent = B.mode === 'zen' ? '❤️'.repeat(Math.max(0, B.lives)) : '—';
+  }
+
+  // fit the grid to the screen it is actually on, gaps and padding included
+  function cellSize(cols) {
+    var gap = 3, pad = 20;
+    var avail = Math.min(window.innerWidth - 16, 1120);
+    var s = Math.floor((avail - pad - (cols - 1) * gap) / cols);
+    return Math.max(15, Math.min(42, s));
   }
 
   function render() {
     if (!root || !B) return;
     var wrap = root.querySelector('#ms-grid');
-    var size = Math.max(22, Math.min(42, Math.floor((Math.min(window.innerWidth - 60, 1100)) / B.w) - 3));
+    var size = cellSize(B.w);
     wrap.style.setProperty('--cell', size + 'px');
     wrap.style.gridTemplateColumns = 'repeat(' + B.w + ', ' + size + 'px)';
     var html = '';
@@ -278,6 +330,7 @@
     B = newBoard(levelKey, modeKey, seed);
     if (seed) buildSeeded(B);
     render();
+    showNote();
     if (seed) CG.toast({ e: '📅', title: 'Daily board', sub: 'Same mines for everyone today · +50 XP' });
   }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -334,7 +387,7 @@
           '<button class="btn" id="ms-flagmode" title="Tap-to-flag (or just right-click / long-press)">\uD83D\uDEA9 Flag mode: off</button>' +
           '<div class="spacer"></div>' +
           '<div class="stat"><b id="ms-mines">10</b><span>Mines</span></div>' +
-          '<div class="stat"><b id="ms-time">0:00</b><span>Time</span></div>' +
+          '<div class="stat"><b id="ms-time">0:00</b><span id="ms-timelbl">Time</span></div>' +
           '<div class="stat"><b id="ms-lives">\u2014</b><span>Lives</span></div>' +
         '</div>' +
         '<div id="ms-custom" style="display:none;margin:-6px 0 14px;gap:8px;align-items:center" class="gamebar">' +
@@ -343,6 +396,7 @@
           '<span class="empty-note">Mines</span><input type="number" id="ms-m" value="22" min="1" max="300" style="width:76px">' +
           '<button class="btn" id="ms-apply">Apply</button>' +
         '</div>' +
+        '<p class="mode-note" id="ms-note"></p>' +
         '<div class="ms-wrap"><div class="ms-grid" id="ms-grid"></div></div>' +
         '<p class="empty-note" style="margin-top:18px;text-align:center">Left-click reveals · right-click (or long-press) flags · double-click a number to clear around it.</p>';
 
@@ -350,7 +404,8 @@
       Object.keys(LEVELS).forEach(function (k) {
         var o = document.createElement('option');
         o.value = k;
-        o.textContent = LEVELS[k].label + (k === 'custom' ? '' : ' · ' + LEVELS[k].w + '×' + LEVELS[k].h + ' · ' + LEVELS[k].m);
+        var d = dimsFor(LEVELS[k]);
+        o.textContent = LEVELS[k].label + (k === 'custom' ? '' : ' · ' + d.w + '×' + d.h + ' · ' + LEVELS[k].m + ' mines');
         selLvl.appendChild(o);
       });
       var savedLvl = CG.state.flags.msLevel || 'beginner';
@@ -367,18 +422,25 @@
       Object.keys(MODES).forEach(function (k) {
         var b = CG.el('button', k === savedMode ? 'on' : '', MODES[k].label);
         b.dataset.mode = k; b.title = MODES[k].desc;
-        b.onclick = function () {
-          CG.state.flags.msMode = k; CG.save();
-          seg.querySelectorAll('button').forEach(function (x) { x.classList.remove('on'); });
-          b.classList.add('on');
-          start(selLvl.value, k, null);
-        };
+        b.onclick = function () { setMode(k); };
         seg.appendChild(b);
       });
       function currentMode() {
         var on = seg.querySelector('button.on');
         return on ? on.dataset.mode : 'classic';
       }
+      setMode = function (k) {
+        CG.state.flags.msMode = k; CG.save();
+        seg.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x.dataset.mode === k); });
+        start(selLvl.value, k, null);
+      };
+      showNote = function () {
+        var n = view.querySelector('#ms-note');
+        if (!n || !B) return;
+        var M = MODES[B.mode];
+        n.innerHTML = '<b>' + M.label + '</b> \u2014 ' + M.desc +
+          (B.limit ? ' <b>You get ' + CG.fmtTime(B.limit) + ' on this board.</b>' : '');
+      };
 
       view.querySelector('#ms-new').onclick = function () { start(selLvl.value, currentMode(), null); };
       view.querySelector('#ms-apply').onclick = function () { start('custom', currentMode(), null); };
