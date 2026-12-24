@@ -16,7 +16,7 @@
     relaxed: { label: 'Relaxed', cells: 5, xp: 60,  desc: '5 free cells. A gentle warm-up.' }
   };
 
-  var F = null, sel = null, tick = null, root = null;
+  var F = null, tick = null, root = null, detachDnd = null;
 
   /* ---------------- model ---------------- */
   function isRed(c) { return c.s === 1 || c.s === 2; }
@@ -48,7 +48,7 @@
     if (!F || !F.undos.length || F.over) return;
     var s = JSON.parse(F.undos.pop());
     F.cells = s.cells; F.found = s.found; F.tab = s.tab; F.moves = s.moves;
-    F.undoCount++; sel = null; CG.sfx.flip(); render();
+    F.undoCount++; CG.sfx.flip(); render();
   }
 
   /* ---------------- rules ---------------- */
@@ -68,7 +68,7 @@
     if (destKey[0] === 'c') return F.cells[+destKey.slice(1)] === null;
     if (destKey[0] === 'f') {
       var t = top(F.found[+destKey.slice(1)]);
-      if (!t) return card.r === 1 && card.s === +destKey.slice(1);
+      if (!t) return card.r === 1;
       return t.s === card.s && t.r === card.r - 1;
     }
     if (destKey[0] === 't') {
@@ -306,7 +306,7 @@
 
   /* ---------------- view ---------------- */
   function start(modeKey, dealNo, dailyKey) {
-    stopTimer(); sel = null;
+    stopTimer();
     F = newGame(modeKey, dealNo);
     F.daily = dailyKey || null;
     autoPlaySafe();            // aces sitting on top go home before the clock starts
@@ -328,11 +328,10 @@
   function cardNode(c, pileKey, idx) {
     var n = CG.el('div', 'card playable' + (isRed(c) ? ' red' : ''));
     n.dataset.pile = pileKey; n.dataset.idx = idx;
-    n.innerHTML = '<div class="corner">' + RANKS[c.r] + '<br>' + SUITS[c.s] + '</div>' +
+    n.innerHTML = '<div class="corner"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>' +
                   '<div class="pip">' + SUITS[c.s] + '</div>' +
-                  '<div class="corner bot">' + RANKS[c.r] + '<br>' + SUITS[c.s] + '</div>';
+                  '<div class="corner bot"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>';
     n.setAttribute('aria-label', RANKS[c.r] + SUITS[c.s]);
-    if (sel && sel.pile === pileKey && idx >= sel.idx) n.classList.add('sel');
     return n;
   }
 
@@ -342,20 +341,19 @@
     board.innerHTML = '';
 
     var rowTop = CG.el('div', 'row-free');
-    rowTop.style.gridTemplateColumns = 'repeat(' + (F.cellCount + 1 + 4) + ', 1fr)';
+    rowTop.style.gridTemplateColumns = 'repeat(' + Math.max(8, F.cellCount + 4) + ', 1fr)';
+    for (var f = 0; f < 4; f++) {
+      var fp = CG.el('div', 'pile slot found');
+      fp.dataset.pile = 'f' + f;
+      var tc = top(F.found[f]);
+      if (tc) fp.appendChild(cardNode(tc, 'f' + f, F.found[f].length - 1));
+      rowTop.appendChild(fp);
+    }
     for (var i = 0; i < F.cellCount; i++) {
       var cp = CG.el('div', 'pile slot cell');
       cp.dataset.pile = 'c' + i;
       if (F.cells[i]) cp.appendChild(cardNode(F.cells[i], 'c' + i, 0));
       rowTop.appendChild(cp);
-    }
-    rowTop.appendChild(CG.el('div', ''));
-    for (var f = 0; f < 4; f++) {
-      var fp = CG.el('div', 'pile slot found');
-      fp.dataset.pile = 'f' + f; fp.dataset.suit = SUITS[f];
-      var tc = top(F.found[f]);
-      if (tc) fp.appendChild(cardNode(tc, 'f' + f, F.found[f].length - 1));
-      rowTop.appendChild(fp);
     }
     board.appendChild(rowTop);
 
@@ -382,19 +380,28 @@
   function layout() {
     if (!root) return;
     var cols = root.querySelectorAll('.tableau8 .pile');
+    if (!cols.length) return;
+    var w = cols[0].clientWidth, h = w * 1.4;
+    root.style.setProperty('--card-w', w + 'px');
+    // overlap just enough that every hidden card still shows its rank and suit
+    var step = stepFor(cols[0], w, h);
     for (var i = 0; i < cols.length; i++) {
-      var p = cols[i], h = p.clientWidth * 1.4, kids = p.children, y = 0, last = 0;
+      var p = cols[i], kids = p.children, y = 0, last = 0;
       for (var k = 0; k < kids.length; k++) {
         kids[k].style.top = y + 'px';
-        last = y; y += h * 0.245;
+        last = y; y += step;
       }
       p.style.minHeight = (kids.length ? last + h : h) + 'px';
     }
   }
+  function stepFor(pile, w, h) {
+    var corner = pile.querySelector('.corner');
+    var need = corner ? corner.getBoundingClientRect().height + w * 0.13 : h * 0.26;
+    return Math.max(h * 0.2, Math.min(need, h * 0.42));
+  }
 
-  /* ---------------- input ---------------- */
+  /* ---------------- input: drag, or one smart tap ---------------- */
   function afterMove() {
-    sel = null;
     autoPlaySafe();
     render();
     if (!checkWin() && !anyMoveLeft()) deadEnd();
@@ -403,7 +410,7 @@
     F.over = true; stopTimer(); CG.sfx.bad();
     CG.recordResult({ id: 'freecell', won: false, seconds: F.elapsed, xp: 12, reason: 'FreeCell attempt' });
     CG.modal({
-      e: '\uD83E\uDDF1', title: 'Stuck — no moves left',
+      e: '\uD83E\uDDF1', title: 'Stuck \u2014 no moves left',
       text: 'Undo your way back out, or take a fresh deal.',
       rows: [['Deal', '#' + F.deal], ['Cards home', F.found.reduce(function (n, x) { return n + x.length; }, 0) + ' / 52'], ['Moves', F.moves]],
       actions: [
@@ -413,42 +420,76 @@
     });
   }
 
-  function onClick(ev) {
-    if (!F) return;
-    var pileEl = ev.target.closest ? ev.target.closest('.pile') : null;
-    if (!pileEl || F.over) return;
-    var cardEl = ev.target.closest('.card');
-    var destKey = pileEl.dataset.pile;
-
-    if (cardEl && cardEl.dataset.pile) {
-      var key = cardEl.dataset.pile, idx = +cardEl.dataset.idx;
-      if (sel && (sel.pile !== key || sel.idx !== idx)) {
-        if (doMove(sel.pile, sel.idx, key)) { afterMove(); return; }
-      }
-      if (sel && sel.pile === key && sel.idx === idx) { sel = null; render(); return; }
-      if (key[0] === 'f') { sel = null; render(); return; }
-      if (key[0] === 't' && !runOk(+key.slice(1), idx)) {
-        CG.toast({ e: '\u26D4', title: 'Not a movable run', sub: 'Pick the top card, or a clean descending, alternating-colour run.' });
-        sel = null; render(); return;
-      }
-      sel = { pile: key, idx: idx }; CG.sfx.tap(); render();
-      return;
+  function cardOf(pileKey, idx) {
+    if (pileKey[0] === 'c') return F.cells[+pileKey.slice(1)];
+    if (pileKey[0] === 't') return F.tab[+pileKey.slice(1)][idx];
+    return null;
+  }
+  function tableauTargets(card, len, fromKey) {
+    var out = [];
+    for (var d = 0; d < 8; d++) {
+      var key = 't' + d;
+      if (key === fromKey) continue;
+      if (canPlace(card, key) && len <= maxMove(key)) out.push(key);
     }
-    if (sel) { if (doMove(sel.pile, sel.idx, destKey)) { afterMove(); return; } }
-    sel = null; render();
+    return out;
   }
 
-  function onDouble(ev) {
-    if (!F || F.over) return;
-    var cardEl = ev.target.closest ? ev.target.closest('.card') : null;
-    if (!cardEl || !cardEl.dataset.pile) return;
-    var key = cardEl.dataset.pile, idx = +cardEl.dataset.idx;
-    if (key[0] === 'f') return;
-    if (sendHome(key, idx)) { afterMove(); return; }
-    // otherwise park it in the first open free cell
-    if (key[0] === 't' && idx === F.tab[+key.slice(1)].length - 1) {
-      for (var i = 0; i < F.cells.length; i++) if (!F.cells[i]) { if (doMove(key, idx, 'c' + i)) { afterMove(); return; } }
+  // one tap = the move you almost certainly meant
+  function smartMove(fromKey, idx) {
+    if (F.over) return false;
+    var card = cardOf(fromKey, idx), len = 1, i;
+    if (!card) return false;
+    if (fromKey[0] === 't') {
+      if (!runOk(+fromKey.slice(1), idx)) return false;
+      len = F.tab[+fromKey.slice(1)].length - idx;
     }
+    // 1. straight home
+    if (len === 1) for (i = 0; i < 4; i++) if (canPlace(card, 'f' + i)) return doMove(fromKey, idx, 'f' + i);
+    // 2. onto a column that already has cards
+    var opts = tableauTargets(card, len, fromKey), filled = [], empties = [];
+    opts.forEach(function (k) { (F.tab[+k.slice(1)].length ? filled : empties).push(k); });
+    if (filled.length) return doMove(fromKey, idx, filled[0]);
+    // 3. an empty column — but not if that just shuffles a lone card between holes
+    if (empties.length && !(fromKey[0] === 't' && idx === 0)) return doMove(fromKey, idx, empties[0]);
+    // 4. park a single card in a free cell
+    if (len === 1 && fromKey[0] !== 'c') {
+      for (i = 0; i < F.cells.length; i++) if (!F.cells[i]) return doMove(fromKey, idx, 'c' + i);
+    }
+    return false;
+  }
+
+  function dndApi() {
+    return {
+      dragInfo: function (cardEl) {
+        if (!F || F.over) return null;
+        var key = cardEl.dataset.pile;
+        if (!key || key[0] === 'f') return null;
+        var idx = +cardEl.dataset.idx;
+        if (key[0] === 'c') return { pile: key, idx: 0, nodes: [cardEl] };
+        if (!runOk(+key.slice(1), idx)) return null;
+        var nodes = [], all = root.querySelectorAll('[data-pile="' + key + '"]');
+        for (var i = 0; i < all.length; i++) if (+all[i].dataset.idx >= idx) nodes.push(all[i]);
+        return { pile: key, idx: idx, nodes: nodes };
+      },
+      validTargets: function (info) {
+        var card = cardOf(info.pile, info.idx), len = info.nodes.length, out = [], i;
+        if (!card) return out;
+        if (len === 1) {
+          for (i = 0; i < 4; i++) if (canPlace(card, 'f' + i)) out.push('f' + i);
+          for (i = 0; i < F.cells.length; i++) if (info.pile !== 'c' + i && canPlace(card, 'c' + i)) out.push('c' + i);
+        }
+        return out.concat(tableauTargets(card, len, info.pile));
+      },
+      drop: function (info, destKey) {
+        if (!doMove(info.pile, info.idx, destKey)) return false;
+        afterMove(); return true;
+      },
+      tap: function (pile, idx) {
+        if (!smartMove(pile, idx)) return false;
+        afterMove(); return true;
+      }
+    };
   }
 
   function onKey(ev) {
@@ -457,7 +498,6 @@
     else if (ev.key === 'h') hint();
     else if (ev.key === 'a' && canAutoFinish()) autoFinish();
     else if (ev.key === 'n') start(F.mode, null);
-    else if (ev.key === 'Escape') { sel = null; render(); }
   }
 
   CG.register({
@@ -485,8 +525,8 @@
           '<div class="stat"><b id="fc-moves">0</b><span>Moves</span></div>' +
         '</div>' +
         '<div class="board" id="fc-board"></div>' +
-        '<p class="empty-note" style="margin-top:18px">Click a card (or a run) then click where it goes \u00B7 double-click sends it home, ' +
-        'or parks it in a free cell \u00B7 aces and safe cards fly home by themselves \u00B7 keys: <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>N</b> new deal.</p>';
+        '<p class="empty-note" style="margin-top:18px">Drag a card or a run wherever you like \u00B7 or just tap it and it lands where it should \u00B7 ' +
+        'aces and safe cards fly home by themselves \u00B7 keys: <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>N</b> new deal.</p>';
 
       var seg = view.querySelector('#fc-modes');
       Object.keys(MODES).forEach(function (k) {
@@ -517,19 +557,19 @@
         if (n > 0) start(F ? F.mode : mode, n);
       };
 
-      view.addEventListener('click', onClick);
-      view.addEventListener('dblclick', onDouble);
+      detachDnd = CG.dnd.attach(view, dndApi());
       document.addEventListener('keydown', onKey);
-      window.addEventListener('resize', layout);
+      window.addEventListener('resize', render);
 
       if (location.search.indexOf('dev=1') >= 0) window.__fc = { state: function () { return F; }, render: render };
       start(mode, null);
     },
     unmount: function () {
       stopTimer();
+      if (detachDnd) { detachDnd(); detachDnd = null; }
       document.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', layout);
-      F = null; sel = null; root = null;
+      window.removeEventListener('resize', render);
+      F = null; root = null;
     }
   });
 })();

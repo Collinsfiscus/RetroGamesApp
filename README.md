@@ -23,6 +23,7 @@ columns, and nearly every deal is winnable.
 - Proper **supermoves** — a run of `(free cells + 1) × 2^(empty columns)` cards travels at once
 - **Safe auto-play**: aces and cards nothing else needs fly home by themselves
 - **Numbered deals** — hit `#` to play or replay a specific deal, so you can retry the one that beat you
+- Laid out like the FreeCell you already know: four home cells left, four free cells right, eight columns below
 - Unlimited undo, three hints per deal, auto-finish, and a "you're stuck" detector that offers an undo
 
 ### ♠ Klondike Solitaire
@@ -45,14 +46,15 @@ there are 23 achievements to collect. Your profile screen (🏆 in the top bar) 
 records, win rates and a reset button.
 
 **Daily challenges** give everyone the same FreeCell deal, Klondike shuffle and Minesweeper board
-each day, seeded from the date. First clear of each is worth +50 XP.
+each day, seeded from the date — the daily minefield is fixed before you touch it, so where you
+click first can't change it. First clear of each is worth +50 XP.
 
 ## Controls
 
 | | |
 |---|---|
-| Card games | Click a card (or a run), then click where it goes |
-| | Double-click sends a card home — in FreeCell it parks it in a free cell instead |
+| Card games | **Drag** a card or a run anywhere you like — legal landing spots light up |
+| | **Tap** it instead and it goes where it should: home if it fits, otherwise the best column, otherwise a free cell |
 | | `U` undo · `H` hint · `A` auto-finish · `N` new deal · `space` draws in Klondike |
 | Minesweeper | Left-click reveals · right-click or long-press flags · double-click a number to chord |
 | 2048 | Arrow keys / WASD / swipe · `Z` undoes |
@@ -87,6 +89,7 @@ the `ACHIEVEMENTS` array in `js/core.js`.
 index.html          markup + script tags
 css/style.css       the whole theme
 js/core.js          profile, XP, levels, achievements, toasts, modals, seeded RNG, sound
+js/dnd.js           shared card dragging and smart-tap handling
 js/freecell.js      FreeCell
 js/solitaire.js     Klondike
 js/minesweeper.js   Minesweeper
@@ -94,7 +97,7 @@ js/twenty48.js      2048
 js/app.js           hub, router, profile screen
 ```
 
-Append `?dev=1` to the URL to expose `window.__fc` / `window.__sol` for poking at a live game
+Append `?dev=1` to the URL to expose `window.__fc` / `window.__sol` / `window.__ms` for poking at a live game
 from the console.
 
 ## Licence

@@ -37,39 +37,71 @@
   function inB(b, x, y) { return x >= 0 && y >= 0 && x < b.w && y < b.h; }
   function cell(b, x, y) { return b.cells[idx(b, x, y)]; }
 
-  function build(b, safeX, safeY) {
-    var n = b.w * b.h, i;
-    b.cells = [];
-    for (i = 0; i < n; i++) b.cells.push({ mine: false, open: false, flag: false, n: 0 });
+  function countAll(b) {
+    for (var yy = 0; yy < b.h; yy++) for (var xx = 0; xx < b.w; xx++) {
+      var c = cell(b, xx, yy);
+      if (c.mine) { c.n = 0; continue; }
+      var n = 0;
+      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        if (inB(b, xx + dx, yy + dy) && cell(b, xx + dx, yy + dy).mine) n++;
+      }
+      c.n = n;
+    }
+  }
+  function emptyCells(b) {
+    var n = b.w * b.h, out = [];
+    for (var i = 0; i < n; i++) out.push({ mine: false, open: false, flag: false, n: 0 });
+    return out;
+  }
+  function scatter(b, spots, rand) {
+    CG.shuffle(spots, rand);
+    var count = Math.min(b.mines, spots.length);
+    for (var i = 0; i < count; i++) b.cells[spots[i]].mine = true;
+    b.mines = count;
+    countAll(b);
+    b.placed = true;
+  }
 
-    // candidate spots: everything except the first click and its neighbours
+  // daily board: the mines are fixed by the seed before anyone touches it,
+  // so every player gets the identical board no matter where they click first
+  function buildSeeded(b) {
+    b.cells = emptyCells(b);
     var spots = [];
-    for (i = 0; i < n; i++) {
+    for (var i = 0; i < b.w * b.h; i++) spots.push(i);
+    scatter(b, spots, CG.rngFor(b.seed));
+  }
+  // ...and if that first click lands on a mine, the mine steps aside, deterministically
+  function relocateMine(b, from) {
+    for (var j = 0; j < b.cells.length; j++) {
+      if (j !== from && !b.cells[j].mine) {
+        b.cells[from].mine = false;
+        b.cells[j].mine = true;
+        countAll(b);
+        return;
+      }
+    }
+  }
+
+  // ordinary board: mines avoid the first click and its neighbours entirely
+  function build(b, safeX, safeY) {
+    b.cells = emptyCells(b);
+    var spots = [];
+    for (var i = 0; i < b.w * b.h; i++) {
       var x = i % b.w, y = Math.floor(i / b.w);
       if (Math.abs(x - safeX) <= 1 && Math.abs(y - safeY) <= 1) continue;
       spots.push(i);
     }
-    var rand = b.seed ? CG.rngFor(b.seed) : Math.random;
-    CG.shuffle(spots, rand);
-    var count = Math.min(b.mines, spots.length);
-    for (i = 0; i < count; i++) b.cells[spots[i]].mine = true;
-    b.mines = count;
-
-    for (var yy = 0; yy < b.h; yy++) for (var xx = 0; xx < b.w; xx++) {
-      if (cell(b, xx, yy).mine) continue;
-      var c = 0;
-      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
-        if (!dx && !dy) continue;
-        if (inB(b, xx + dx, yy + dy) && cell(b, xx + dx, yy + dy).mine) c++;
-      }
-      cell(b, xx, yy).n = c;
-    }
-    b.placed = true;
+    scatter(b, spots, Math.random);
   }
 
   function open(x, y) {
     if (B.over || !inB(B, x, y)) return;
     if (!B.placed) { build(B, x, y); startTimer(); }
+    else if (!B.started) {
+      if (B.seed && cell(B, x, y).mine) relocateMine(B, idx(B, x, y));
+      startTimer();
+    }
     var c = cell(B, x, y);
     if (c.open || c.flag) return;
 
@@ -244,6 +276,7 @@
       LEVELS.custom.xp = Math.round(20 + LEVELS.custom.m * 1.1);
     }
     B = newBoard(levelKey, modeKey, seed);
+    if (seed) buildSeeded(B);
     render();
     if (seed) CG.toast({ e: '📅', title: 'Daily board', sub: 'Same mines for everyone today · +50 XP' });
   }
@@ -361,6 +394,8 @@
         fm.textContent = '\uD83D\uDEA9 Flag mode: ' + (flagMode ? 'ON' : 'off');
         fm.classList.toggle('primary', flagMode);
       };
+
+      if (location.search.indexOf('dev=1') >= 0) window.__ms = { state: function () { return B; } };
 
       view.addEventListener('click', onClick);
       view.addEventListener('dblclick', onDbl);

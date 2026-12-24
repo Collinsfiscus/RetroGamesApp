@@ -18,9 +18,9 @@
   };
 
   var G = null;        // live game state
-  var sel = null;      // { pile, idx }
   var tick = null;     // timer interval
   var root = null;     // view element
+  var detachDnd = null;
 
   /* ---------------- model ---------------- */
   function freshDeck(rand) {
@@ -62,7 +62,7 @@
     var s = JSON.parse(G.undos.pop());
     G.stock = s.stock; G.waste = s.waste; G.found = s.found; G.tab = s.tab;
     G.score = s.score; G.moves = s.moves; G.recycles = s.recycles;
-    G.undoCount++; sel = null;
+    G.undoCount++;
     CG.sfx.flip(); render();
   }
 
@@ -146,7 +146,7 @@
       G.moves++; CG.sfx.tap();
     }
     if (!G.started) startTimer();
-    sel = null; render();
+    render();
   }
 
   function sendHome(fromKey, idx) {
@@ -302,7 +302,7 @@
 
   /* ---------------- view ---------------- */
   function start(modeKey, seed) {
-    stopTimer(); sel = null;
+    stopTimer();
     G = newGame(modeKey, seed);
     render();
     if (seed) CG.toast({ e: '📅', title: 'Daily deal', sub: 'Same cards for everyone today · +50 XP' });
@@ -321,13 +321,11 @@
     n.dataset.pile = pileKey; n.dataset.idx = idx;
     if (c.up) {
       var lbl = RANKS[c.r] + SUITS[c.s];
-      n.innerHTML = '<div class="corner">' + RANKS[c.r] + '<br>' + SUITS[c.s] + '</div>' +
+      n.innerHTML = '<div class="corner"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>' +
                     '<div class="pip">' + SUITS[c.s] + '</div>' +
-                    '<div class="corner bot">' + RANKS[c.r] + '<br>' + SUITS[c.s] + '</div>';
+                    '<div class="corner bot"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>';
       n.setAttribute('aria-label', lbl);
     }
-    if (sel && sel.pile === pileKey && sel.idx <= idx && pileKey[0] === 't') n.classList.add('sel');
-    else if (sel && sel.pile === pileKey && sel.idx === idx) n.classList.add('sel');
     return n;
   }
 
@@ -341,6 +339,7 @@
 
     var stock = CG.el('div', 'pile slot stockpile');
     stock.dataset.pile = 'stock';
+    stock.onclick = drawStock;
     if (G.stock.length) {
       stock.appendChild(CG.el('div', 'card down'));
     } else {
@@ -351,10 +350,11 @@
     var waste = CG.el('div', 'pile');
     waste.dataset.pile = 'w';
     var show = G.waste.slice(-3);
+    var fan = window.innerWidth < 860 ? 7 : 13;
     show.forEach(function (c, i) {
       var idx = G.waste.length - show.length + i;
       var n = cardNode(c, 'w', idx, idx === G.waste.length - 1);
-      n.style.left = (i * 13) + '%';
+      n.style.left = (i * fan) + '%';
       n.style.zIndex = 10 + i;
       waste.appendChild(n);
     });
@@ -402,71 +402,99 @@
   function layout() {
     if (!root) return;
     var cols = root.querySelectorAll('.tableau .pile');
+    if (!cols.length) return;
+    var w = cols[0].clientWidth, h = w * 1.4;
+    root.style.setProperty('--card-w', w + 'px');
+    // face-up cards overlap only as much as their rank line allows
+    var corner = root.querySelector('.tableau .corner');
+    var upStep = corner ? corner.getBoundingClientRect().height + w * 0.13 : h * 0.26;
+    upStep = Math.max(h * 0.2, Math.min(upStep, h * 0.42));
     for (var i = 0; i < cols.length; i++) {
-      var p = cols[i], w = p.clientWidth, h = w * 1.4;
-      var kids = p.children, y = 0, lastTop = 0;
+      var p = cols[i], kids = p.children, y = 0, lastTop = 0;
       for (var k = 0; k < kids.length; k++) {
         kids[k].style.top = y + 'px';
         lastTop = y;
-        y += kids[k].classList.contains('down') ? h * 0.15 : h * 0.26;
+        y += kids[k].classList.contains('down') ? h * 0.15 : upStep;
       }
       p.style.minHeight = (kids.length ? lastTop + h : h) + 'px';
     }
   }
 
-  /* ---------------- input ---------------- */
-  function onClick(ev) {
-    if (!G) return;
-    var cardEl = ev.target.closest ? ev.target.closest('.card') : null;
-    var pileEl = ev.target.closest ? ev.target.closest('.pile') : null;
-    if (!pileEl) return;
-    var pileKey = pileEl.dataset.pile;
-
-    if (pileKey === 'stock') { drawStock(); return; }
-    if (G.over) return;
-
-    // a card was clicked
-    if (cardEl && cardEl.dataset.pile) {
-      var key = cardEl.dataset.pile, idx = +cardEl.dataset.idx;
-
-      if (sel && (sel.pile !== key || sel.idx !== idx)) {
-        if (doMove(sel.pile, sel.idx, key)) { sel = null; render(); checkWin(); return; }
-      }
-      if (sel && sel.pile === key && sel.idx === idx) { sel = null; render(); return; }
-
-      // select
-      var c = pileRef(key)[idx];
-      if (!c || !c.up) { sel = null; render(); return; }
-      if (key[0] === 't' && !runOk(+key[1], idx)) { sel = null; render(); return; }
-      if (key === 'w' && idx !== G.waste.length - 1) { sel = null; render(); return; }
-      sel = { pile: key, idx: idx }; CG.sfx.tap(); render();
-      return;
+  /* ---------------- input: drag, or one smart tap ---------------- */
+  function cardOf(pileKey, idx) {
+    var p = pileRef(pileKey);
+    return p ? p[idx] : null;
+  }
+  function tableauTargets(card, fromKey) {
+    var out = [];
+    for (var d = 0; d < 7; d++) {
+      var key = 't' + d;
+      if (key === fromKey) continue;
+      if (canStack(card, key)) out.push(key);
     }
-
-    // empty pile clicked
-    if (sel) {
-      if (doMove(sel.pile, sel.idx, pileKey)) { sel = null; render(); checkWin(); return; }
-    }
-    sel = null; render();
+    return out;
   }
 
-  function onDouble(ev) {
-    if (!G || G.over) return;
-    var cardEl = ev.target.closest ? ev.target.closest('.card') : null;
-    if (!cardEl || !cardEl.dataset.pile) return;
-    var key = cardEl.dataset.pile;
-    if (key[0] === 'f') return;
-    if (sendHome(key, +cardEl.dataset.idx)) { sel = null; render(); checkWin(); }
+  // one tap = the move you almost certainly meant
+  function smartMove(fromKey, idx) {
+    if (G.over) return false;
+    var card = cardOf(fromKey, idx), len = 1, i;
+    if (!card || !card.up) return false;
+    if (fromKey[0] === 't') {
+      if (!runOk(+fromKey[1], idx)) return false;
+      len = G.tab[+fromKey[1]].length - idx;
+    } else if (fromKey === 'w' && idx !== G.waste.length - 1) return false;
+
+    if (len === 1) for (i = 0; i < 4; i++) if (canStack(card, 'f' + i)) return doMove(fromKey, idx, 'f' + i);
+    var opts = tableauTargets(card, fromKey), filled = [], empties = [];
+    opts.forEach(function (k) { (G.tab[+k[1]].length ? filled : empties).push(k); });
+    if (filled.length) return doMove(fromKey, idx, filled[0]);
+    if (empties.length && !(fromKey[0] === 't' && idx === 0)) return doMove(fromKey, idx, empties[0]);
+    return false;
+  }
+
+  function dndApi() {
+    return {
+      dragInfo: function (cardEl) {
+        if (!G || G.over) return null;
+        var key = cardEl.dataset.pile;
+        if (!key || key[0] === 'f') return null;
+        var idx = +cardEl.dataset.idx;
+        var card = cardOf(key, idx);
+        if (!card || !card.up) return null;
+        if (key === 'w') {
+          if (idx !== G.waste.length - 1) return null;
+          return { pile: key, idx: idx, nodes: [cardEl] };
+        }
+        if (!runOk(+key[1], idx)) return null;
+        var nodes = [], all = root.querySelectorAll('[data-pile="' + key + '"]');
+        for (var i = 0; i < all.length; i++) if (+all[i].dataset.idx >= idx) nodes.push(all[i]);
+        return { pile: key, idx: idx, nodes: nodes };
+      },
+      validTargets: function (info) {
+        var card = cardOf(info.pile, info.idx), out = [], i;
+        if (!card) return out;
+        if (info.nodes.length === 1) for (i = 0; i < 4; i++) if (canStack(card, 'f' + i)) out.push('f' + i);
+        return out.concat(tableauTargets(card, info.pile));
+      },
+      drop: function (info, destKey) {
+        if (!doMove(info.pile, info.idx, destKey)) return false;
+        render(); checkWin(); return true;
+      },
+      tap: function (pile, idx) {
+        if (!smartMove(pile, idx)) return false;
+        render(); checkWin(); return true;
+      }
+    };
   }
 
   function onKey(ev) {
     if (!G) return;
-    if (ev.key === ' ' ) { ev.preventDefault(); drawStock(); }
+    if (ev.key === ' ') { ev.preventDefault(); drawStock(); }
     else if (ev.key === 'u' || (ev.ctrlKey && ev.key === 'z')) { ev.preventDefault(); undo(); }
     else if (ev.key === 'h') hint();
     else if (ev.key === 'a' && canAutoFinish()) autoFinish();
     else if (ev.key === 'n') start(G.mode, null);
-    else if (ev.key === 'Escape') { sel = null; render(); }
   }
 
   // dev helper: open index.html?dev=1 to poke at the live game from the console
@@ -499,7 +527,7 @@
           '<div class="stat"><b id="sol-score">0</b><span>Score</span></div>' +
         '</div>' +
         '<div class="board" id="sol-board"></div>' +
-        '<p class="empty-note" style="margin-top:18px">Click a card, then click where it goes · double-click sends it home · ' +
+        '<p class="empty-note" style="margin-top:18px">Drag a card or a run wherever you like \u00B7 or just tap it and it lands where it should \u00B7 ' +
         'keys: <b>space</b> draw, <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>N</b> new deal.</p>';
 
       var seg = view.querySelector('#sol-modes');
@@ -525,8 +553,7 @@
       view.querySelector('#sol-hint').onclick = hint;
       view.querySelector('#sol-auto').onclick = autoFinish;
 
-      view.addEventListener('click', onClick);
-      view.addEventListener('dblclick', onDouble);
+      detachDnd = CG.dnd.attach(view, dndApi());
       document.addEventListener('keydown', onKey);
       window.addEventListener('resize', layout);
 
@@ -534,9 +561,10 @@
     },
     unmount: function () {
       stopTimer();
+      if (detachDnd) { detachDnd(); detachDnd = null; }
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', layout);
-      G = null; sel = null; root = null;
+      G = null; root = null;
     }
   });
 })();
