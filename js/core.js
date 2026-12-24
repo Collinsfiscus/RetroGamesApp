@@ -306,6 +306,52 @@ var CG = (function () {
     });
   }
 
+  /* ---------- how hard a deal should be ----------
+     Kept here rather than in each game so the setting reads the same way in
+     both, and so it survives a reload like everything else. */
+  var DIFFS = [
+    { id: 'gentle',   label: 'Gentle',   blurb: 'Winnable, and the win is easy to find.' },
+    { id: 'standard', label: 'Standard', blurb: 'Always winnable. You may have to hunt for it.' },
+    { id: 'wild',     label: 'Wild',     blurb: 'A true shuffle, unchecked \u2014 some cannot be won at all.' }
+  ];
+  function difficulty(gameId) {
+    S.diff = S.diff || {};
+    return S.diff[gameId] || 'standard';
+  }
+  function setDifficulty(gameId, id) {
+    S.diff = S.diff || {};
+    S.diff[gameId] = id;
+    save();
+  }
+
+  // The control itself, so both games present it identically.
+  function difficultySlider(gameId, onChange) {
+    var cur = difficulty(gameId);
+    var idx = 0;
+    for (var i = 0; i < DIFFS.length; i++) if (DIFFS[i].id === cur) idx = i;
+    var wrap = el('div', 'diffbox');
+    wrap.innerHTML =
+      '<input type="range" min="0" max="' + (DIFFS.length - 1) + '" step="1" value="' + idx + '" ' +
+      'class="diff" aria-label="Deal difficulty">' +
+      '<span class="diff-lbl"><b></b><i></i></span>';
+    var input = wrap.querySelector('input'), lbl = wrap.querySelector('.diff-lbl');
+    function paint() {
+      var d = DIFFS[+input.value];
+      lbl.querySelector('b').textContent = d.label;
+      lbl.querySelector('i').textContent = d.blurb;
+      wrap.dataset.level = d.id;
+    }
+    input.addEventListener('input', paint);
+    input.addEventListener('change', function () {
+      var d = DIFFS[+input.value];
+      setDifficulty(gameId, d.id);
+      paint();
+      if (onChange) onChange(d.id);
+    });
+    paint();
+    return wrap;
+  }
+
   /* ---------- game registry ---------- */
   var GAMES = [];
   function register(def) { GAMES.push(def); }
@@ -321,6 +367,8 @@ var CG = (function () {
     addXp: addXp, recordResult: recordResult, checkAchievements: checkAchievements,
     xpForNext: xpForNext, titleFor: titleFor, total: total,
     rngFor: rngFor, shuffle: shuffle, todayKey: todayKey,
+    difficulty: difficulty, setDifficulty: setDifficulty, DIFFS: DIFFS,
+    difficultySlider: difficultySlider,
     el: el, fmtTime: fmtTime, pad: pad, toast: toast, modal: modal, closeModal: closeModal,
     flipCapture: flipCapture, flipPlay: flipPlay, FLIP_MS: FLIP_MS,
     renderXp: renderXp, renderSound: renderSound, toggleSound: toggleSound,

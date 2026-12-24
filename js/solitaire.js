@@ -42,12 +42,11 @@
     for (i = 0; i < all.length; i++) all[i].k = ids[i];
   }
 
-  function newGame(modeKey, seed) {
+  function layout(modeKey, seed, dealNo) {
     var mode = MODES[modeKey] || MODES.draw1;
-    var rand = seed ? CG.rngFor(seed) : Math.random;
-    var deck = freshDeck(rand);
+    var deck = freshDeck(CG.rngFor(seed || ('sol-' + dealNo)));
     var g = {
-      mode: modeKey, draw: mode.draw, timed: !!mode.timed, seed: seed || null,
+      mode: modeKey, draw: mode.draw, timed: !!mode.timed, seed: seed || null, deal: dealNo,
       stock: [], waste: [], found: [[], [], [], []], tab: [[], [], [], [], [], [], []],
       moves: 0, score: 0, started: 0, elapsed: 0, over: false, won: false,
       undos: [], undoCount: 0, hintsLeft: 3, hintUsed: 0, recycles: 0
@@ -60,6 +59,55 @@
     g.stock = deck;
     tagCards(g);
     return g;
+  }
+
+  /* Find a deal worth playing.
+
+     A true Klondike shuffle is often unwinnable by anyone, which is the real
+     reason this game felt harder than other solitaire apps - they deal from
+     solvable decks and do not mention it. Gentle and Standard ask the solver
+     first; Wild is the honest true shuffle for anyone who wants it.
+
+     Searching is cheap where it matters: a winnable deal usually falls in a
+     few hundred nodes, so most deals are accepted on the first try. The whole
+     hunt is also bounded by a stopwatch, because no setting is worth a visible
+     pause before the cards appear. */
+  function pickDeal(modeKey, seed, dealNo, diff) {
+    var mode = MODES[modeKey] || MODES.draw1;
+    if (seed) {                                    // the daily is the daily
+      var d = layout(modeKey, seed, dealNo);
+      d.verdict = null;
+      return d;
+    }
+    if (diff === 'wild' || !CG.klSolve) {
+      var w = layout(modeKey, null, dealNo);
+      w.verdict = 'wild';
+      return w;
+    }
+    /* Budget choice matters more than it looks. A first attempt gave Standard
+       a 60k-node budget, so only two or three deals fitted in the time box;
+       with roughly half of shuffles unwinnable, that fell through to an
+       unchecked deal about once in three - breaking the very promise the
+       setting makes. A smaller budget tries far more deals in the same time,
+       and since winnable deals almost always fall in a few hundred nodes, it
+       loses almost nothing. */
+    var cap = diff === 'gentle' ? 3000 : 12000;
+    var t0 = Date.now(), n = dealNo;
+    for (var tries = 0; tries < 80 && Date.now() - t0 < 400; tries++, n++) {
+      var g = layout(modeKey, null, n);
+      var v = CG.klSolve(g, mode.draw, cap);
+      if (v.result !== 'solved') continue;
+      g.verdict = v;
+      return g;
+    }
+    var any = layout(modeKey, null, dealNo);
+    any.verdict = 'unchecked';
+    return any;
+  }
+
+  function newGame(modeKey, seed) {
+    var dealNo = 1 + Math.floor(Math.random() * 1000000);
+    return pickDeal(modeKey, seed, dealNo, CG.difficulty('solitaire'));
   }
 
   function snapshot() {
@@ -330,6 +378,16 @@
     if (t) t.textContent = G.timed ? CG.fmtTime(Math.max(0, SPEEDRUN_SECS - G.elapsed)) : CG.fmtTime(G.elapsed);
     if (m) m.textContent = G.moves;
     if (s) s.textContent = G.score;
+    var d = root.querySelector('#sol-deal'), v = root.querySelector('#sol-verdict');
+    if (d) d.textContent = G.seed ? 'Daily' : ('#' + G.deal);
+    if (v) {
+      // say plainly whether this deal is known to be winnable
+      var vd = G.verdict;
+      if (vd && vd.result === 'solved') { v.textContent = 'Winnable'; v.className = 'rating r-easy'; }
+      else if (vd === 'wild') { v.textContent = 'Unchecked'; v.className = 'rating r-hard'; }
+      else if (vd === 'unchecked') { v.textContent = 'Unchecked'; v.className = 'rating r-hard'; }
+      else { v.textContent = 'Deal'; v.className = ''; }
+    }
   }
 
   /* ---------------- view ----------------
@@ -512,19 +570,22 @@
         '<div class="gamebar">' +
           '<h2>\u2660\uFE0F Solitaire</h2>' +
           '<div class="seg" id="sol-modes"></div>' +
+          '<span id="sol-diff"></span>' +
           '<button class="btn primary" id="sol-new">New deal</button>' +
           '<button class="btn" id="sol-daily">\uD83D\uDCC5 Daily</button>' +
           '<button class="btn" id="sol-undo">\u21A9 Undo</button>' +
           '<button class="btn" id="sol-hint">\uD83D\uDCA1 Hint (3)</button>' +
           '<button class="btn" id="sol-auto">\u2B07 Auto-finish</button>' +
           '<div class="spacer"></div>' +
+          '<div class="stat"><b id="sol-deal">#1</b><span id="sol-verdict">Deal</span></div>' +
           '<div class="stat"><b id="sol-time">0:00</b><span>Time</span></div>' +
           '<div class="stat"><b id="sol-moves">0</b><span>Moves</span></div>' +
           '<div class="stat"><b id="sol-score">0</b><span>Score</span></div>' +
         '</div>' +
-        '<div class="board" id="sol-board"></div>' +
-        '<p class="empty-note" style="margin-top:18px">Drag a card or a run wherever you like \u00B7 or just tap it and it lands where it should \u00B7 ' +
-        'keys: <b>space</b> draw, <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>N</b> new deal.</p>';
+        '<div class="board" id="sol-board"></div>';
+
+      var dbox = view.querySelector('#sol-diff');
+      if (dbox) dbox.appendChild(CG.difficultySlider('solitaire', function () { start(mode, null); }));
 
       var seg = view.querySelector('#sol-modes');
       Object.keys(MODES).forEach(function (k) {

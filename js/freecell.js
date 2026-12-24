@@ -47,14 +47,38 @@
     return 'Hard';
   }
 
+  /* Every FreeCell deal here is winnable already, so difficulty is about how
+     hard the win is to find. The solver's node count says that directly: a deal
+     it cracks in a moment is a deal that opens up for a person too. Wild keeps
+     the first winnable deal whatever its shape, which is what the game did
+     before this setting existed. */
+  function atDifficulty(dealNo, cells, diff) {
+    if (diff === 'wild') return winnableFrom(dealNo, cells);
+    var want = diff === 'gentle'
+      ? function (v) { return v && v.result === 'solved' && v.nodes < 2500; }
+      : function (v) { return v && v.result === 'solved' && v.nodes >= 2500; };
+    /* Each probe gets a small budget rather than the full screening one. A
+       single hard deal can occupy the solver for most of a second, so without
+       this one slow probe sails straight past the time box and the player
+       waits for the cards. A deal that outruns the small budget is simply
+       rated Hard, which is what it is. */
+    var t0 = Date.now(), n = dealNo, PROBE = 20000;
+    for (var tries = 0; tries < 60 && Date.now() - t0 < 220; tries++, n++) {
+      var pick = winnableFrom(n, cells, PROBE);
+      if (want(pick.rating)) return pick;
+      n = pick.deal;
+    }
+    return winnableFrom(dealNo, cells, PROBE);
+  }
+
   // Walk forward from the asked-for deal to the first one that can actually be
   // won with this mode's cells. Deterministic, so a deal number, the daily and
   // Restart all land on the same board on every device.
-  function winnableFrom(dealNo, cells) {
+  function winnableFrom(dealNo, cells, cap) {
     for (var n = 0; n < 40; n++) {
       var L = layout(dealNo + n);
       if (!CG.fcSolve) return { L: L, deal: dealNo + n, skipped: n, rating: null };
-      var v = CG.fcSolve(L.tab, cells);
+      var v = CG.fcSolve(L.tab, cells, cap);
       if (v.result !== 'unsolvable') return { L: L, deal: dealNo + n, skipped: n, rating: v };
     }
     return { L: layout(dealNo), deal: dealNo, skipped: 0, rating: null };
@@ -64,7 +88,8 @@
     var mode = MODES[modeKey] || MODES.classic;
     var asked = dealNo;
     if (!dealNo) dealNo = 1 + Math.floor(Math.random() * 1000000);
-    var pick = winnableFrom(dealNo, mode.cells);
+    var pick = asked ? winnableFrom(dealNo, mode.cells)
+                     : atDifficulty(dealNo, mode.cells, CG.difficulty('freecell'));
     if (asked && pick.skipped) {
       CG.toast({ e: '\uD83D\uDD0E', title: 'Deal #' + asked + ' cannot be won',
                  sub: 'Not with ' + mode.cells + ' free cells \u2014 dealt #' + pick.deal + ' instead.' });
@@ -608,6 +633,7 @@
         '<div class="gamebar">' +
           '<h2>\u2663\uFE0F FreeCell</h2>' +
           '<div class="seg" id="fc-modes"></div>' +
+          '<span id="fc-diff"></span>' +
           '<button class="btn primary" id="fc-new">New deal</button>' +
           '<button class="btn" id="fc-daily">\uD83D\uDCC5 Daily</button>' +
           '<button class="btn" id="fc-pick" title="Play a numbered deal">#</button>' +
@@ -622,12 +648,10 @@
           '<div class="stat"><b id="fc-time">0:00</b><span>Time</span></div>' +
           '<div class="stat"><b id="fc-moves">0</b><span>Moves</span></div>' +
         '</div>' +
-        '<div class="board" id="fc-board"></div>' +
-        '<p class="empty-note" style="margin-top:18px">Drag a card or a run wherever you like \u00B7 or tap it: home if it fits, ' +
-        'else onto a card that takes it, else up into a free cell \u00B7 empty columns are drag-only \u00B7 ' +
-        'every deal is checked before it is dealt, so it can always be won \u00B7 ' +
-        'aces and safe cards fly home by themselves \u00B7 greyed cards are buried or too many to lift \u00B7 ' +
-        'keys: <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>R</b> restart, <b>N</b> new deal.</p>';
+        '<div class="board" id="fc-board"></div>';
+
+      var dbox = view.querySelector('#fc-diff');
+      if (dbox) dbox.appendChild(CG.difficultySlider('freecell', function () { start(mode, null); }));
 
       var seg = view.querySelector('#fc-modes');
       Object.keys(MODES).forEach(function (k) {

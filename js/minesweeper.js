@@ -468,7 +468,7 @@
         '<p class="mode-note" id="ms-note"></p>' +
         '<div class="ms-wrap"><div class="ms-grid" id="ms-grid"></div></div>' +
         '<p class="ms-legend" id="ms-legend" hidden></p>' +
-        '<p class="empty-note" style="margin-top:18px;text-align:center">Left-click reveals · right-click (or long-press) flags · double-click a number to clear around it.</p>';
+        '';
 
       var selLvl = view.querySelector('#ms-level');
       Object.keys(LEVELS).forEach(function (k) {

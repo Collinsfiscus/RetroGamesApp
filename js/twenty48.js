@@ -185,7 +185,7 @@
           '<div class="stat"><b id="tt-best">0</b><span>Record</span></div>' +
         '</div>' +
         '<div class="tt-wrap"><div class="tt-grid" id="tt-grid"></div></div>' +
-        '<p class="empty-note" style="margin-top:18px;text-align:center">Arrow keys or WASD · swipe on touch · <b>Z</b> undoes the last move.</p>';
+        '';
 
       var seg = view.querySelector('#tt-sizes');
       Object.keys(SIZES).forEach(function (k) {
