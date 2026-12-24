@@ -66,7 +66,7 @@ click first can't change it. First clear of each is worth +50 XP.
 | | |
 |---|---|
 | Card games | **Drag** a card or a run anywhere you like — legal landing spots light up |
-| | **Tap** it instead and it stacks itself: home if it fits, otherwise onto a card that takes it. A tap never spends a free cell or an empty column — those are deliberate, so you drag them |
+| | **Tap** it instead and it places itself: home if it fits, else onto a card that takes it, else up into a free cell. Empty columns stay drag-only — they are worth more than a cell, so that call is yours |
 | | `U` undo · `H` hint · `A` auto-finish · `N` new deal · `R` restarts the FreeCell deal · `space` draws in Klondike |
 | Minesweeper | Left-click reveals · right-click or long-press flags · double-click a number to chord |
 | 2048 | Arrow keys / WASD / swipe · `Z` undoes |

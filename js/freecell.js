@@ -270,7 +270,37 @@
     });
   }
 
-  function anyMoveLeft() { return !!findHint(); }
+  // findHint() is advice: it skips empty columns and pointless shuffles on purpose.
+  // "Are you stuck?" is a different question and needs every legal move counted,
+  // or the game can declare a dead end while moves remain.
+  function anyMoveLeft() {
+    var i, i2, f, c, col, idx;
+    // a card sitting in a cell: home, or back onto a column?
+    for (i = 0; i < F.cells.length; i++) {
+      if (!F.cells[i]) continue;
+      for (f = 0; f < 4; f++) if (canPlace(F.cells[i], 'f' + f)) return true;
+      for (i2 = 0; i2 < 8; i2++) if (canPlace(F.cells[i], 't' + i2)) return true;
+    }
+    for (col = 0; col < 8; col++) {
+      c = top(F.tab[col]);
+      if (!c) continue;
+      for (f = 0; f < 4; f++) if (canPlace(c, 'f' + f)) return true;
+      // a single card can always go to a spare cell
+      for (i = 0; i < F.cells.length; i++) if (!F.cells[i]) return true;
+      // any legal run onto any column, empty ones included
+      for (idx = 0; idx < F.tab[col].length; idx++) {
+        if (!runOk(col, idx)) continue;
+        var len = F.tab[col].length - idx;
+        for (var d = 0; d < 8; d++) {
+          if (d === col) continue;
+          if (!F.tab[d].length && F.tab[col].length === len) continue;  // hole to hole is not progress
+          if (canPlace(F.tab[col][idx], 't' + d) && len <= maxMove('t' + d)) return true;
+        }
+        break;
+      }
+    }
+    return false;
+  }
 
   /* ---------------- win ---------------- */
   function checkWin() {
@@ -451,12 +481,16 @@
     }
     // 1. straight home
     if (len === 1) for (i = 0; i < 4; i++) if (canPlace(card, 'f' + i)) return doMove(fromKey, idx, 'f' + i);
-    // 2. stack it on a card that fits — and nothing else. Free cells and empty
-    //    columns are decisions, not conveniences, so they are drag-only.
+    // 2. stack it on a card that takes it
     var opts = tableauTargets(card, len, fromKey);
     for (i = 0; i < opts.length; i++) {
       if (F.tab[+opts[i].slice(1)].length) return doMove(fromKey, idx, opts[i]);
     }
+    // 3. nothing fits: park a single card up in a free cell
+    if (len === 1 && fromKey[0] !== 'c') {
+      for (i = 0; i < F.cells.length; i++) if (!F.cells[i]) return doMove(fromKey, idx, 'c' + i);
+    }
+    // an empty column stays drag-only: it is worth more than a cell, so it is your call
     return false;
   }
 
@@ -533,7 +567,8 @@
           '<div class="stat"><b id="fc-moves">0</b><span>Moves</span></div>' +
         '</div>' +
         '<div class="board" id="fc-board"></div>' +
-        '<p class="empty-note" style="margin-top:18px">Drag a card or a run wherever you like \u00B7 or just tap it and it lands where it should \u00B7 ' +
+        '<p class="empty-note" style="margin-top:18px">Drag a card or a run wherever you like \u00B7 or tap it: home if it fits, ' +
+        'else onto a card that takes it, else up into a free cell \u00B7 empty columns are drag-only \u00B7 ' +
         'aces and safe cards fly home by themselves \u00B7 greyed cards are buried or too many to lift \u00B7 ' +
         'keys: <b>U</b> undo, <b>H</b> hint, <b>A</b> auto-finish, <b>R</b> restart, <b>N</b> new deal.</p>';
 
