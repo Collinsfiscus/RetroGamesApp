@@ -67,14 +67,22 @@
         document.body.appendChild(ghost);
       }
 
+      var frame = 0, px = 0, py = 0;
       function onMove(ev) {
         if (!info) return;
         if (!dragging) {
           if (Math.abs(ev.clientX - startX) < DRAG_SLOP && Math.abs(ev.clientY - startY) < DRAG_SLOP) return;
           begin();
         }
-        ghost.style.transform = 'translate3d(' + (ev.clientX - grabX) + 'px,' + (ev.clientY - grabY) + 'px,0)';
-        var over = pileUnder(ev.clientX, ev.clientY);
+        px = ev.clientX; py = ev.clientY;
+        if (frame) return;                       // one update per animation frame
+        frame = requestAnimationFrame(paint);
+      }
+      function paint() {
+        frame = 0;
+        if (!dragging || !ghost) return;
+        ghost.style.transform = 'translate3d(' + (px - grabX) + 'px,' + (py - grabY) + 'px,0)';
+        var over = pileUnder(px, py);
         if (over !== hot) {
           if (hot) hot.classList.remove('drop-hot');
           hot = over;
@@ -114,6 +122,7 @@
       }
 
       function cleanup() {
+        if (frame) { cancelAnimationFrame(frame); frame = 0; }
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onCancel);

@@ -21,6 +21,7 @@
   var tick = null;     // timer interval
   var root = null;     // view element
   var detachDnd = null;
+  var measuredAt = -1;
 
   /* ---------------- model ---------------- */
   function freshDeck(rand) {
@@ -302,7 +303,7 @@
 
   /* ---------------- view ---------------- */
   function start(modeKey, seed) {
-    stopTimer();
+    stopTimer(); measuredAt = -1;
     G = newGame(modeKey, seed);
     render();
     if (seed) CG.toast({ e: '📅', title: 'Daily deal', sub: 'Same cards for everyone today · +50 XP' });
@@ -316,108 +317,82 @@
     if (s) s.textContent = G.score;
   }
 
-  function cardNode(c, pileKey, idx, playable) {
-    var n = CG.el('div', 'card' + (c.up ? (isRed(c) ? ' red' : '') : ' down') + (playable ? ' playable' : ''));
-    n.dataset.pile = pileKey; n.dataset.idx = idx;
-    if (c.up) {
-      var lbl = RANKS[c.r] + SUITS[c.s];
-      n.innerHTML = '<div class="corner"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>' +
-                    '<div class="pip">' + SUITS[c.s] + '</div>' +
-                    '<div class="corner bot"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>';
-      n.setAttribute('aria-label', lbl);
+  /* ---------------- view ----------------
+     One HTML string per render, card offsets carried on CSS variables, so
+     a move costs a single parse instead of rebuilding 52 elements. */
+  function cardHtml(c, pileKey, idx, extra) {
+    if (!c.up) {
+      return '<div class="card down"' + (pileKey ? ' data-pile="' + pileKey + '" data-idx="' + idx + '"' : '') +
+             (extra ? ' style="' + extra + '"' : '') + '></div>';
     }
-    return n;
+    return '<div class="card playable' + (isRed(c) ? ' red' : '') +
+      '" data-pile="' + pileKey + '" data-idx="' + idx + '"' +
+      (extra ? ' style="' + extra + '"' : '') +
+      ' aria-label="' + RANKS[c.r] + SUITS[c.s] + '">' +
+      '<div class="corner"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>' +
+      '<div class="pip">' + SUITS[c.s] + '</div></div>';
   }
 
   function render() {
     if (!root || !G) return;
     var board = root.querySelector('#sol-board');
-    board.innerHTML = '';
+    var narrow = window.innerWidth < 860;
+    var upStep = narrow ? 0.58 : 0.46, downStep = narrow ? 0.26 : 0.21;   // in card widths
+    var fan = narrow ? 7 : 13, i, f, tc;
 
-    /* top row: stock, waste, gap, 4 foundations */
-    var rowTop = CG.el('div', 'row-top');
-
-    var stock = CG.el('div', 'pile slot stockpile');
-    stock.dataset.pile = 'stock';
-    stock.onclick = drawStock;
-    if (G.stock.length) {
-      stock.appendChild(CG.el('div', 'card down'));
-    } else {
-      stock.appendChild(CG.el('div', 'stock-empty', G.waste.length ? '\u21BB' : '\u00D7'));
-    }
-    rowTop.appendChild(stock);
-
-    var waste = CG.el('div', 'pile');
-    waste.dataset.pile = 'w';
+    /* stock, waste, gap, four foundations */
+    var h = '<div class="row-top"><div class="pile slot stockpile" data-pile="stock">';
+    h += G.stock.length ? '<div class="card down"></div>'
+                        : '<div class="stock-empty">' + (G.waste.length ? '\u21BB' : '\u00D7') + '</div>';
+    h += '</div><div class="pile" data-pile="w">';
     var show = G.waste.slice(-3);
-    var fan = window.innerWidth < 860 ? 7 : 13;
-    show.forEach(function (c, i) {
-      var idx = G.waste.length - show.length + i;
-      var n = cardNode(c, 'w', idx, idx === G.waste.length - 1);
-      n.style.left = (i * fan) + '%';
-      n.style.zIndex = 10 + i;
-      waste.appendChild(n);
-    });
-    rowTop.appendChild(waste);
-
-    rowTop.appendChild(CG.el('div', ''));   // visual gap
-
-    for (var f = 0; f < 4; f++) {
-      var fp = CG.el('div', 'pile slot found');
-      fp.dataset.pile = 'f' + f;
-      fp.dataset.suit = SUITS[f];
-      var tc = top(G.found[f]);
-      if (tc) fp.appendChild(cardNode(tc, 'f' + f, G.found[f].length - 1, true));
-      rowTop.appendChild(fp);
+    for (i = 0; i < show.length; i++) {
+      var wi = G.waste.length - show.length + i;
+      h += cardHtml(show[i], 'w', wi, 'left:' + (i * fan) + '%;z-index:' + (10 + i));
     }
-    board.appendChild(rowTop);
-
-    /* tableau */
-    var tab = CG.el('div', 'tableau');
+    h += '</div><div></div>';
+    for (f = 0; f < 4; f++) {
+      tc = top(G.found[f]);
+      h += '<div class="pile slot found' + (tc ? ' filled' : '') + '" data-pile="f' + f + '" data-suit="' + SUITS[f] + '">';
+      if (tc) h += cardHtml(tc, 'f' + f, G.found[f].length - 1);
+      h += '</div>';
+    }
+    h += '</div><div class="tableau">';
     for (var col = 0; col < 7; col++) {
-      var p = CG.el('div', 'pile col' + (G.tab[col].length ? '' : ' slot'));
-      p.dataset.pile = 't' + col;
-      G.tab[col].forEach(function (c, i) {
-        var n = cardNode(c, 't' + col, i, c.up);
-        n.dataset.step = i;
-        n.style.zIndex = i + 1;
-        p.appendChild(n);
-      });
-      tab.appendChild(p);
+      var cards = G.tab[col], y = 0, tops = [];
+      for (i = 0; i < cards.length; i++) { tops.push(y); y += cards[i].up ? upStep : downStep; }
+      h += '<div class="pile col' + (cards.length ? '' : ' slot') + '" data-pile="t' + col +
+           '" style="--fmax:' + (tops.length ? tops[tops.length - 1].toFixed(3) : 0) + '">';
+      for (i = 0; i < cards.length; i++) {
+        h += cardHtml(cards[i], 't' + col, i, '--f:' + tops[i].toFixed(3) + ';z-index:' + (i + 1));
+      }
+      h += '</div>';
     }
-    board.appendChild(tab);
+    board.innerHTML = h + '</div>';
+    if (measuredAt < 0) {                  // first paint and after a resize only
+      var p0 = board.querySelector('.tableau .pile');
+      if (p0) {
+        var cw = p0.clientWidth;
+        root.style.setProperty('--card-w', cw + 'px');
+        root.style.setProperty('--card-h', (cw * 1.4) + 'px');
+        measuredAt = 1;
+      }
+    }
 
-    layout();
     paintStats();
-
-    var af = root.querySelector('#sol-auto');
-    if (af) af.disabled = !canAutoFinish();
-    var un = root.querySelector('#sol-undo');
-    if (un) un.disabled = !G.undos.length || G.over;
-    var hn = root.querySelector('#sol-hint');
-    if (hn) hn.textContent = '💡 Hint (' + G.hintsLeft + ')';
+    var af = root.querySelector('#sol-auto'); if (af) af.disabled = !canAutoFinish();
+    var un = root.querySelector('#sol-undo'); if (un) un.disabled = !G.undos.length || G.over;
+    var hn = root.querySelector('#sol-hint'); if (hn) hn.textContent = '\uD83D\uDCA1 Hint (' + G.hintsLeft + ')';
   }
 
-  // position tableau cards (offsets depend on measured card width)
-  function layout() {
-    if (!root) return;
-    var cols = root.querySelectorAll('.tableau .pile');
-    if (!cols.length) return;
-    var w = cols[0].clientWidth, h = w * 1.4;
-    root.style.setProperty('--card-w', w + 'px');
-    // face-up cards overlap only as much as their rank line allows
-    var corner = root.querySelector('.tableau .corner');
-    var upStep = corner ? corner.getBoundingClientRect().height + w * 0.13 : h * 0.26;
-    upStep = Math.max(h * 0.2, Math.min(upStep, h * 0.42));
-    for (var i = 0; i < cols.length; i++) {
-      var p = cols[i], kids = p.children, y = 0, lastTop = 0;
-      for (var k = 0; k < kids.length; k++) {
-        kids[k].style.top = y + 'px';
-        lastTop = y;
-        y += kids[k].classList.contains('down') ? h * 0.15 : upStep;
-      }
-      p.style.minHeight = (kids.length ? lastTop + h : h) + 'px';
-    }
+  var resizeTimer = null;
+  function onResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { measuredAt = -1; render(); }, 120);
+  }
+  function onBoardClick(ev) {                 // the stock is the one pile you still click
+    var p = ev.target.closest ? ev.target.closest('[data-pile="stock"]') : null;
+    if (p) drawStock();
   }
 
   /* ---------------- input: drag, or one smart tap ---------------- */
@@ -446,10 +421,11 @@
     } else if (fromKey === 'w' && idx !== G.waste.length - 1) return false;
 
     if (len === 1) for (i = 0; i < 4; i++) if (canStack(card, 'f' + i)) return doMove(fromKey, idx, 'f' + i);
-    var opts = tableauTargets(card, fromKey), filled = [], empties = [];
-    opts.forEach(function (k) { (G.tab[+k[1]].length ? filled : empties).push(k); });
-    if (filled.length) return doMove(fromKey, idx, filled[0]);
-    if (empties.length && !(fromKey[0] === 't' && idx === 0)) return doMove(fromKey, idx, empties[0]);
+    // stack onto a real card only; moving into an empty column is a drag
+    var opts = tableauTargets(card, fromKey);
+    for (i = 0; i < opts.length; i++) {
+      if (G.tab[+opts[i][1]].length) return doMove(fromKey, idx, opts[i]);
+    }
     return false;
   }
 
@@ -555,7 +531,8 @@
 
       detachDnd = CG.dnd.attach(view, dndApi());
       document.addEventListener('keydown', onKey);
-      window.addEventListener('resize', layout);
+      window.addEventListener('resize', onResize);
+      view.addEventListener('click', onBoardClick);
 
       start(mode, null);
     },
@@ -563,7 +540,7 @@
       stopTimer();
       if (detachDnd) { detachDnd(); detachDnd = null; }
       document.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', layout);
+      window.removeEventListener('resize', onResize);
       G = null; root = null;
     }
   });

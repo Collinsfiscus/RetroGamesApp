@@ -16,7 +16,7 @@
     relaxed: { label: 'Relaxed', cells: 5, xp: 60,  desc: '5 free cells. A gentle warm-up.' }
   };
 
-  var F = null, tick = null, root = null, detachDnd = null;
+  var F = null, tick = null, root = null, detachDnd = null, measuredAt = -1;
 
   /* ---------------- model ---------------- */
   function isRed(c) { return c.s === 1 || c.s === 2; }
@@ -306,7 +306,7 @@
 
   /* ---------------- view ---------------- */
   function start(modeKey, dealNo, dailyKey) {
-    stopTimer();
+    stopTimer(); measuredAt = -1;
     F = newGame(modeKey, dealNo);
     F.daily = dailyKey || null;
     autoPlaySafe();            // aces sitting on top go home before the clock starts
@@ -325,79 +325,70 @@
   }
   function set(q, v) { var n = root.querySelector(q); if (n) n.textContent = v; }
 
-  function cardNode(c, pileKey, idx) {
-    var n = CG.el('div', 'card playable' + (isRed(c) ? ' red' : ''));
-    n.dataset.pile = pileKey; n.dataset.idx = idx;
-    n.innerHTML = '<div class="corner"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>' +
-                  '<div class="pip">' + SUITS[c.s] + '</div>' +
-                  '<div class="corner bot"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>';
-    n.setAttribute('aria-label', RANKS[c.r] + SUITS[c.s]);
-    return n;
+  /* ---------------- view ----------------
+     The board is built as one HTML string and handed to the parser in a
+     single assignment: 52 separate createElement calls per move was the
+     thing eating frames. Card offsets ride on CSS custom properties, so
+     nothing has to be measured or positioned card by card afterwards. */
+  function cardHtml(c, pileKey, idx, extra) {
+    return '<div class="card playable' + (isRed(c) ? ' red' : '') +
+      '" data-pile="' + pileKey + '" data-idx="' + idx + '"' +
+      (extra ? ' style="' + extra + '"' : '') +
+      ' aria-label="' + RANKS[c.r] + SUITS[c.s] + '">' +
+      '<div class="corner"><b>' + RANKS[c.r] + '</b><i>' + SUITS[c.s] + '</i></div>' +
+      '<div class="pip">' + SUITS[c.s] + '</div></div>';
   }
 
   function render() {
     if (!root || !F) return;
     var board = root.querySelector('#fc-board');
-    board.innerHTML = '';
+    var step = window.innerWidth < 860 ? 0.58 : 0.46;   // overlap, in card widths
+    var slots = Math.max(8, F.cellCount + 4);
+    var h = '<div class="row-free" style="grid-template-columns:repeat(' + slots + ',1fr)">';
+    var f, i, k, tc;
 
-    var rowTop = CG.el('div', 'row-free');
-    rowTop.style.gridTemplateColumns = 'repeat(' + Math.max(8, F.cellCount + 4) + ', 1fr)';
-    for (var f = 0; f < 4; f++) {
-      var fp = CG.el('div', 'pile slot found');
-      fp.dataset.pile = 'f' + f;
-      var tc = top(F.found[f]);
-      if (tc) fp.appendChild(cardNode(tc, 'f' + f, F.found[f].length - 1));
-      rowTop.appendChild(fp);
+    for (f = 0; f < 4; f++) {                            // home cells on the left
+      tc = top(F.found[f]);
+      h += '<div class="pile slot found' + (tc ? ' filled' : '') + '" data-pile="f' + f + '">';
+      if (tc) h += cardHtml(tc, 'f' + f, F.found[f].length - 1);
+      h += '</div>';
     }
-    for (var i = 0; i < F.cellCount; i++) {
-      var cp = CG.el('div', 'pile slot cell');
-      cp.dataset.pile = 'c' + i;
-      if (F.cells[i]) cp.appendChild(cardNode(F.cells[i], 'c' + i, 0));
-      rowTop.appendChild(cp);
+    for (i = 0; i < F.cellCount; i++) {                  // free cells on the right
+      h += '<div class="pile slot cell" data-pile="c' + i + '">';
+      if (F.cells[i]) h += cardHtml(F.cells[i], 'c' + i, 0);
+      h += '</div>';
     }
-    board.appendChild(rowTop);
-
-    var tab = CG.el('div', 'tableau8');
+    h += '</div><div class="tableau8">';
     for (var col = 0; col < 8; col++) {
-      var p = CG.el('div', 'pile col' + (F.tab[col].length ? '' : ' slot'));
-      p.dataset.pile = 't' + col;
-      F.tab[col].forEach(function (c, k) {
-        var n = cardNode(c, 't' + col, k);
-        n.style.zIndex = k + 1;
-        p.appendChild(n);
-      });
-      tab.appendChild(p);
+      var cards = F.tab[col];
+      h += '<div class="pile col' + (cards.length ? '' : ' slot') + '" data-pile="t' + col +
+           '" style="--fmax:' + (Math.max(0, cards.length - 1) * step).toFixed(3) + '">';
+      for (k = 0; k < cards.length; k++) {
+        h += cardHtml(cards[k], 't' + col, k, '--f:' + (k * step).toFixed(3) + ';z-index:' + (k + 1));
+      }
+      h += '</div>';
     }
-    board.appendChild(tab);
+    board.innerHTML = h + '</div>';
+    if (measuredAt < 0) {                  // first paint and after a resize only
+      var p0 = board.querySelector('.tableau8 .pile');
+      if (p0) {
+        var cw = p0.clientWidth;
+        root.style.setProperty('--card-w', cw + 'px');
+        root.style.setProperty('--card-h', (cw * 1.4) + 'px');
+        measuredAt = 1;
+      }
+    }
 
-    layout();
     paintStats();
     var un = root.querySelector('#fc-undo'); if (un) un.disabled = !F.undos.length || F.over;
     var af = root.querySelector('#fc-auto'); if (af) af.disabled = !canAutoFinish();
     var hn = root.querySelector('#fc-hint'); if (hn) hn.textContent = '\uD83D\uDCA1 Hint (' + F.hintsLeft + ')';
   }
 
-  function layout() {
-    if (!root) return;
-    var cols = root.querySelectorAll('.tableau8 .pile');
-    if (!cols.length) return;
-    var w = cols[0].clientWidth, h = w * 1.4;
-    root.style.setProperty('--card-w', w + 'px');
-    // overlap just enough that every hidden card still shows its rank and suit
-    var step = stepFor(cols[0], w, h);
-    for (var i = 0; i < cols.length; i++) {
-      var p = cols[i], kids = p.children, y = 0, last = 0;
-      for (var k = 0; k < kids.length; k++) {
-        kids[k].style.top = y + 'px';
-        last = y; y += step;
-      }
-      p.style.minHeight = (kids.length ? last + h : h) + 'px';
-    }
-  }
-  function stepFor(pile, w, h) {
-    var corner = pile.querySelector('.corner');
-    var need = corner ? corner.getBoundingClientRect().height + w * 0.13 : h * 0.26;
-    return Math.max(h * 0.2, Math.min(need, h * 0.42));
+  var resizeTimer = null;
+  function onResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { measuredAt = -1; render(); }, 120);
   }
 
   /* ---------------- input: drag, or one smart tap ---------------- */
@@ -446,15 +437,11 @@
     }
     // 1. straight home
     if (len === 1) for (i = 0; i < 4; i++) if (canPlace(card, 'f' + i)) return doMove(fromKey, idx, 'f' + i);
-    // 2. onto a column that already has cards
-    var opts = tableauTargets(card, len, fromKey), filled = [], empties = [];
-    opts.forEach(function (k) { (F.tab[+k.slice(1)].length ? filled : empties).push(k); });
-    if (filled.length) return doMove(fromKey, idx, filled[0]);
-    // 3. an empty column — but not if that just shuffles a lone card between holes
-    if (empties.length && !(fromKey[0] === 't' && idx === 0)) return doMove(fromKey, idx, empties[0]);
-    // 4. park a single card in a free cell
-    if (len === 1 && fromKey[0] !== 'c') {
-      for (i = 0; i < F.cells.length; i++) if (!F.cells[i]) return doMove(fromKey, idx, 'c' + i);
+    // 2. stack it on a card that fits — and nothing else. Free cells and empty
+    //    columns are decisions, not conveniences, so they are drag-only.
+    var opts = tableauTargets(card, len, fromKey);
+    for (i = 0; i < opts.length; i++) {
+      if (F.tab[+opts[i].slice(1)].length) return doMove(fromKey, idx, opts[i]);
     }
     return false;
   }
@@ -559,7 +546,7 @@
 
       detachDnd = CG.dnd.attach(view, dndApi());
       document.addEventListener('keydown', onKey);
-      window.addEventListener('resize', render);
+      window.addEventListener('resize', onResize);
 
       if (location.search.indexOf('dev=1') >= 0) window.__fc = { state: function () { return F; }, render: render };
       start(mode, null);
@@ -568,7 +555,7 @@
       stopTimer();
       if (detachDnd) { detachDnd(); detachDnd = null; }
       document.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', render);
+      window.removeEventListener('resize', onResize);
       F = null; root = null;
     }
   });
