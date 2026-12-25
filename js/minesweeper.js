@@ -1,6 +1,6 @@
 /* ============================================================
    Minesweeper
-   Difficulties: Beginner · Intermediate · Expert · Custom
+   Difficulties: Beginner · Steady · Intermediate · Expert · Custom
    Modes: Classic (untimed) · Blitz (real countdown, run out and you
    lose) · Zen (three lives) · Daily (seeded board, same for everyone)
    On a phone the big boards stand up tall instead of running off the
@@ -11,6 +11,7 @@
 
   var LEVELS = {
     beginner:     { label: 'Beginner',     w: 9,  h: 9,  m: 10, xp: 30 },
+    steady:       { label: 'Steady',       w: 12, h: 12, m: 20, xp: 50 },
     intermediate: { label: 'Intermediate', w: 16, h: 16, m: 40, xp: 70 },
     expert:       { label: 'Expert',       w: 30, h: 16, m: 99, xp: 130 },
     custom:       { label: 'Custom',       w: 12, h: 12, m: 22, xp: 50 }
@@ -443,7 +444,7 @@
     id: 'minesweeper',
     name: 'Minesweeper',
     icon: '\uD83D\uDCA3',
-    tagline: 'Four sizes, three modes, a safe first click and no nonsense.',
+    tagline: 'Five sizes, three modes, a safe first click and no nonsense.',
     mount: function (view) {
       root = view;
       view.innerHTML =

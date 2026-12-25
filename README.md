@@ -51,7 +51,7 @@ The classic. **Draw 1**, **Draw 3**, or **Speedrun** (clear it inside five minut
 Undo, hints, auto-finish, standard Klondike scoring.
 
 ### 💣 Minesweeper
-Beginner / Intermediate / Expert / Custom, in three modes that actually play differently — and
+Beginner / Steady / Intermediate / Expert / Custom, in three modes that actually play differently — and
 the app says which is which, in words, right under the toolbar:
 
 - **Classic** — untimed. The clock only keeps score. One mine ends it.
